@@ -2,10 +2,11 @@ import { Router } from 'express';
 import { prisma } from '../config/database';
 import { mapEvent, mapAuditLog } from '../utils/mappers';
 import { recordAuditLog } from '../utils/audit';
+import { requirePermission } from '../middleware/auth.middleware';
 
 const router = Router();
 
-router.get('/', async (_req, res, next) => {
+router.get('/', requirePermission('events:view'), async (_req, res, next) => {
   try {
     const events = await prisma.systemEvent.findMany({ orderBy: { createdAt: 'desc' } });
     res.json(events.map(mapEvent));
@@ -14,7 +15,7 @@ router.get('/', async (_req, res, next) => {
   }
 });
 
-router.post('/', async (req, res, next) => {
+router.post('/', requirePermission('events:write'), async (req, res, next) => {
   try {
     const body = req.body;
     const count = await prisma.systemEvent.count();
@@ -36,10 +37,11 @@ router.post('/', async (req, res, next) => {
     });
 
     const log = await recordAuditLog({
-      user: body.actorName || 'Command Supervisor',
-      role: body.actorRole || 'District Administrator',
+      user: req.user!.name,
+      role: req.user!.role,
       action: `New major operation added: ${created.name}`,
       module: 'Settings',
+      ipDevice: req.ip || '10.24.1.10',
       status: 'SUCCESS',
     });
 
@@ -49,11 +51,12 @@ router.post('/', async (req, res, next) => {
   }
 });
 
-router.put('/:id', async (req, res, next) => {
+router.put('/:id', requirePermission('events:write'), async (req, res, next) => {
   try {
+    const id = String(req.params.id);
     const body = req.body;
     const updated = await prisma.systemEvent.update({
-      where: { id: req.params.id },
+      where: { id },
       data: {
         ...(body.name ? { name: body.name } : {}),
         ...(body.date ? { date: body.date } : {}),
@@ -70,9 +73,18 @@ router.put('/:id', async (req, res, next) => {
   }
 });
 
-router.delete('/:id', async (req, res, next) => {
+router.delete('/:id', requirePermission('events:delete'), async (req, res, next) => {
   try {
-    await prisma.systemEvent.delete({ where: { id: req.params.id } });
+    const id = String(req.params.id);
+    await prisma.systemEvent.delete({ where: { id } });
+    await recordAuditLog({
+      user: req.user!.name,
+      role: req.user!.role,
+      action: `Deleted event operation ${id}`,
+      module: 'Settings',
+      ipDevice: req.ip || '10.24.1.10',
+      status: 'WARNING',
+    });
     res.json({ ok: true });
   } catch (err) {
     next(err);

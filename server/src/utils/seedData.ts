@@ -1,4 +1,7 @@
+import bcrypt from 'bcryptjs';
 import { prisma } from '../config/database';
+
+const DEFAULT_PASSCODE_HASH = bcrypt.hashSync('Banka@2026', 10);
 
 const SEED_USERS = [
   {
@@ -6,55 +9,65 @@ const SEED_USERS = [
     name: 'Shri Anshul Kumar, IAS',
     email: 'dm-banka@bihar.gov.in',
     employeeId: 'ADM-BNK-001',
+    phone: '+91 94318 10001',
     role: 'District Administrator',
     designation: 'District Magistrate & Collector',
     department: 'Magistracy',
     badgeNumber: 'IAS-2016-BR',
     avatar: 'https://images.unsplash.com/photo-1560250097-0b93528c311a?auto=format&fit=crop&q=80&w=250',
+    passwordHash: DEFAULT_PASSCODE_HASH,
   },
   {
     id: 'USR-002',
     name: 'Dr. Satya Prakash, IPS',
     email: 'sp-banka@bihar.gov.in',
     employeeId: 'POL-BNK-002',
+    phone: '+91 94318 10002',
     role: 'Supervisory Officer',
     designation: 'Superintendent of Police',
     department: 'Police',
     badgeNumber: 'IPS-2018-BR',
     avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&q=80&w=250',
+    passwordHash: DEFAULT_PASSCODE_HASH,
   },
   {
     id: 'USR-003',
     name: 'Poonam Kumari, BAS',
     email: 'sdm-banka@bihar.gov.in',
     employeeId: 'ADM-BNK-014',
+    phone: '+91 94318 10003',
     role: 'Monitoring Officer',
     designation: 'Sub-Divisional Magistrate (SDM)',
     department: 'Magistracy',
     badgeNumber: 'BAS-2020-04',
     avatar: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&q=80&w=250',
+    passwordHash: DEFAULT_PASSCODE_HASH,
   },
   {
     id: 'USR-004',
     name: 'Insp. Rajesh Kumar Singh',
     email: 'rajesh.singh@biharpolice.gov.in',
     employeeId: 'OFF-1042',
+    phone: '+91 94318 20142',
     role: 'Field Officer',
     designation: 'Police Inspector (Sadar)',
     department: 'Police',
     badgeNumber: 'BP-INSP-841',
     avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&q=80&w=250',
+    passwordHash: DEFAULT_PASSCODE_HASH,
   },
   {
     id: 'USR-005',
     name: 'Alok Ranjan, NIC',
     email: 'dio-banka@nic.in',
     employeeId: 'TECH-BNK-089',
+    phone: '+91 94318 10005',
     role: 'Technical Administrator',
     designation: 'District Informatics Officer',
     department: 'Magistracy',
     badgeNumber: 'NIC-SC-902',
     avatar: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&q=80&w=250',
+    passwordHash: DEFAULT_PASSCODE_HASH,
   },
 ];
 
@@ -1144,6 +1157,7 @@ const SEED_MESSAGES = [
 
 export async function resetDatabaseToBaseline() {
   await prisma.$transaction([
+    prisma.otpSession.deleteMany(),
     prisma.gpsLog.deleteMany(),
     prisma.chatMessage.deleteMany(),
     prisma.auditLog.deleteMany(),

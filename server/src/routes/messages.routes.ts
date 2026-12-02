@@ -2,10 +2,11 @@ import { Router } from 'express';
 import { prisma } from '../config/database';
 import { mapMessage, mapAuditLog } from '../utils/mappers';
 import { recordAuditLog } from '../utils/audit';
+import { requirePermission } from '../middleware/auth.middleware';
 
 const router = Router();
 
-router.get('/', async (_req, res, next) => {
+router.get('/', requirePermission('communication:view'), async (_req, res, next) => {
   try {
     const messages = await prisma.chatMessage.findMany({
       orderBy: { createdAt: 'desc' },
@@ -17,17 +18,17 @@ router.get('/', async (_req, res, next) => {
   }
 });
 
-router.post('/', async (req, res, next) => {
+router.post('/', requirePermission('communication:send'), async (req, res, next) => {
   try {
-    const { senderId, senderName, senderRole, recipientGroup, text, isUrgent } = req.body;
+    const { recipientGroup, text, isUrgent } = req.body;
     const id = `MSG-${Date.now().toString().slice(-6)}`;
 
     const created = await prisma.chatMessage.create({
       data: {
         id,
-        senderId: senderId || 'USR-001',
-        senderName: senderName || 'DM Banka',
-        senderRole: senderRole || 'District Administrator',
+        senderId: req.user!.userId,
+        senderName: req.user!.name,
+        senderRole: req.user!.role,
         recipientGroup: recipientGroup || 'All Personnel',
         text,
         timestamp: 'Just now',
@@ -36,10 +37,11 @@ router.post('/', async (req, res, next) => {
     });
 
     const log = await recordAuditLog({
-      user: senderName || 'DM Banka',
-      role: senderRole || 'District Administrator',
+      user: req.user!.name,
+      role: req.user!.role,
       action: `Emergency broadcast transmitted to ${recipientGroup}: "${String(text).slice(0, 40)}..."`,
       module: 'Communication',
+      ipDevice: req.ip || '10.24.1.10',
       status: 'SUCCESS',
     });
 

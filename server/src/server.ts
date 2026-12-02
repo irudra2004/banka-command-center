@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import { prisma } from './config/database';
+import { authenticate } from './middleware/auth.middleware';
 import bootstrapRoutes from './routes/bootstrap.routes';
 import authRoutes from './routes/auth.routes';
 import personnelRoutes from './routes/personnel.routes';
@@ -56,18 +57,18 @@ app.get('/api/health', async (_req, res) => {
   }
 });
 
-app.use('/api/bootstrap', bootstrapRoutes);
 app.use('/api/auth', authRoutes);
-app.use('/api/personnel', personnelRoutes);
-app.use('/api/geofences', geofencesRoutes);
-app.use('/api/duties', dutiesRoutes);
-app.use('/api/events', eventsRoutes);
-app.use('/api/incidents', incidentsRoutes);
-app.use('/api/alerts', alertsRoutes);
-app.use('/api/video-feeds', videoFeedsRoutes);
-app.use('/api/messages', messagesRoutes);
-app.use('/api/audit-logs', auditLogsRoutes);
-app.use('/api/demo', demoRoutes);
+app.use('/api/bootstrap', authenticate, bootstrapRoutes);
+app.use('/api/personnel', authenticate, personnelRoutes);
+app.use('/api/geofences', authenticate, geofencesRoutes);
+app.use('/api/duties', authenticate, dutiesRoutes);
+app.use('/api/events', authenticate, eventsRoutes);
+app.use('/api/incidents', authenticate, incidentsRoutes);
+app.use('/api/alerts', authenticate, alertsRoutes);
+app.use('/api/video-feeds', authenticate, videoFeedsRoutes);
+app.use('/api/messages', authenticate, messagesRoutes);
+app.use('/api/audit-logs', authenticate, auditLogsRoutes);
+app.use('/api/demo', authenticate, demoRoutes);
 
 app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
   console.error('[API Error]', err);

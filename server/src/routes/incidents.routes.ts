@@ -2,10 +2,11 @@ import { Router } from 'express';
 import { prisma } from '../config/database';
 import { mapIncident, mapAlert, mapAuditLog } from '../utils/mappers';
 import { recordAuditLog } from '../utils/audit';
+import { requirePermission } from '../middleware/auth.middleware';
 
 const router = Router();
 
-router.get('/', async (_req, res, next) => {
+router.get('/', requirePermission('incidents:view'), async (_req, res, next) => {
   try {
     const incidents = await prisma.incident.findMany({ orderBy: { createdAt: 'desc' } });
     res.json(incidents.map(mapIncident));
@@ -14,11 +15,11 @@ router.get('/', async (_req, res, next) => {
   }
 });
 
-router.post('/', async (req, res, next) => {
+router.post('/', requirePermission('incidents:create'), async (req, res, next) => {
   try {
     const body = req.body;
     const id = `INC-2026-${Math.floor(100 + Math.random() * 900)}`;
-    const actor = body.actorName || body.reportedBy || 'Control Room';
+    const actor = req.user!.name;
 
     const timeline = [
       {
@@ -45,7 +46,7 @@ router.post('/', async (req, res, next) => {
         address,
         zoneId: body.zoneId || null,
         zoneName: body.zoneName || null,
-        reportedBy: body.reportedBy || actor,
+        reportedBy: body.reportedBy || `${actor} (${req.user!.employeeId})`,
         reportedTime: body.reportedTime || 'Just now',
         assignedOfficerId: body.assignedOfficerId || null,
         assignedOfficerName: body.assignedOfficerName || null,
@@ -77,10 +78,11 @@ router.post('/', async (req, res, next) => {
     }
 
     const log = await recordAuditLog({
-      user: body.actorName || actor,
-      role: body.actorRole || 'District Administrator',
+      user: actor,
+      role: req.user!.role,
       action: `Incident logged: [${body.category}] ${body.title}`,
       module: 'Incident Response',
+      ipDevice: req.ip || '10.24.1.10',
       status: 'SUCCESS',
     });
 
@@ -94,15 +96,12 @@ router.post('/', async (req, res, next) => {
   }
 });
 
-router.put('/:id/dispatch', async (req, res, next) => {
+router.put('/:id/dispatch', requirePermission('incidents:manage'), async (req, res, next) => {
   try {
-    const { teamMembers, actorName, actorRole } = req.body as {
-      teamMembers: string[];
-      actorName?: string;
-      actorRole?: string;
-    };
+    const id = String(req.params.id);
+    const { teamMembers } = req.body as { teamMembers: string[] };
 
-    const existing = await prisma.incident.findUnique({ where: { id: req.params.id } });
+    const existing = await prisma.incident.findUnique({ where: { id } });
     if (!existing) return res.status(404).json({ error: 'Incident not found' });
 
     const currentTeam: string[] = JSON.parse(existing.responseTeamJson || '[]');
@@ -113,11 +112,11 @@ router.put('/:id/dispatch', async (req, res, next) => {
       id: `TL-${Date.now()}`,
       time: 'Just now',
       action: `Response team deployed: ${(teamMembers || []).join(', ')}`,
-      actor: actorName || 'Command Supervisor',
+      actor: req.user!.name,
     });
 
     const updated = await prisma.incident.update({
-      where: { id: req.params.id },
+      where: { id },
       data: {
         status: 'Team Dispatched',
         responseTeamJson: JSON.stringify(mergedTeam),
@@ -126,10 +125,11 @@ router.put('/:id/dispatch', async (req, res, next) => {
     });
 
     const log = await recordAuditLog({
-      user: actorName || 'Command Supervisor',
-      role: actorRole || 'District Administrator',
-      action: `Emergency response dispatched for incident ${req.params.id}`,
+      user: req.user!.name,
+      role: req.user!.role,
+      action: `Emergency response dispatched for incident ${id}`,
       module: 'Incident Response',
+      ipDevice: req.ip || '10.24.1.10',
       status: 'SUCCESS',
     });
 
@@ -139,15 +139,12 @@ router.put('/:id/dispatch', async (req, res, next) => {
   }
 });
 
-router.put('/:id/resolve', async (req, res, next) => {
+router.put('/:id/resolve', requirePermission('incidents:manage'), async (req, res, next) => {
   try {
-    const { notes, actorName, actorRole } = req.body as {
-      notes?: string;
-      actorName?: string;
-      actorRole?: string;
-    };
+    const id = String(req.params.id);
+    const { notes } = req.body as { notes?: string };
 
-    const existing = await prisma.incident.findUnique({ where: { id: req.params.id } });
+    const existing = await prisma.incident.findUnique({ where: { id } });
     if (!existing) return res.status(404).json({ error: 'Incident not found' });
 
     const timeline = JSON.parse(existing.timelineJson || '[]');
@@ -157,11 +154,11 @@ router.put('/:id/resolve', async (req, res, next) => {
       action: notes
         ? `Incident marked Resolved: ${notes}`
         : 'Incident marked Resolved after on-ground clearance',
-      actor: actorName || 'District Magistrate',
+      actor: req.user!.name,
     });
 
     const updated = await prisma.incident.update({
-      where: { id: req.params.id },
+      where: { id },
       data: {
         status: 'Resolved',
         timelineJson: JSON.stringify(timeline),
@@ -169,15 +166,16 @@ router.put('/:id/resolve', async (req, res, next) => {
     });
 
     await prisma.emergencyAlert.updateMany({
-      where: { incidentId: req.params.id },
+      where: { incidentId: id },
       data: { status: 'Resolved' },
     });
 
     const log = await recordAuditLog({
-      user: actorName || 'District Magistrate',
-      role: actorRole || 'District Administrator',
-      action: `Incident ${req.params.id} marked Resolved`,
+      user: req.user!.name,
+      role: req.user!.role,
+      action: `Incident ${id} marked Resolved`,
       module: 'Incident Response',
+      ipDevice: req.ip || '10.24.1.10',
       status: 'SUCCESS',
     });
 

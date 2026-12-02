@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { prisma } from '../config/database';
+import { hasPermission } from '../config/rbac';
 import {
   mapUser,
   mapPersonnel,
@@ -15,8 +16,12 @@ import {
 
 const router = Router();
 
-router.get('/', async (_req, res, next) => {
+router.get('/', async (req, res, next) => {
   try {
+    const role = req.user!.role;
+    const canViewVideo = hasPermission(role, 'video:view');
+    const canViewAudit = hasPermission(role, 'audit:view');
+
     const [
       users,
       personnel,
@@ -29,15 +34,17 @@ router.get('/', async (_req, res, next) => {
       auditLogs,
       messages,
     ] = await Promise.all([
-      prisma.user.findMany({ orderBy: { id: 'asc' } }),
+      prisma.user.findMany({ where: { isActive: true }, orderBy: { id: 'asc' } }),
       prisma.personnel.findMany({ orderBy: { id: 'asc' } }),
       prisma.geofenceZone.findMany({ orderBy: { id: 'asc' } }),
       prisma.dutyAssignment.findMany({ orderBy: { createdAt: 'desc' } }),
       prisma.incident.findMany({ orderBy: { createdAt: 'desc' } }),
       prisma.emergencyAlert.findMany({ orderBy: { createdAt: 'desc' } }),
-      prisma.videoFeed.findMany({ orderBy: { id: 'asc' } }),
+      canViewVideo ? prisma.videoFeed.findMany({ orderBy: { id: 'asc' } }) : Promise.resolve([]),
       prisma.systemEvent.findMany({ orderBy: { createdAt: 'desc' } }),
-      prisma.auditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 200 }),
+      canViewAudit
+        ? prisma.auditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 200 })
+        : Promise.resolve([]),
       prisma.chatMessage.findMany({ orderBy: { createdAt: 'desc' }, take: 100 }),
     ]);
 

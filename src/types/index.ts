@@ -10,6 +10,7 @@ export interface User {
   name: string;
   email: string;
   employeeId: string;
+  phone?: string;
   role: UserRole;
   designation: string;
   department: string;

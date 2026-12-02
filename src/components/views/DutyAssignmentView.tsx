@@ -19,7 +19,7 @@ import { Badge } from '../common/Badge';
 import { CreateDutyModal } from '../modals/CreateDutyModal';
 
 export const DutyAssignmentView: React.FC = () => {
-  const { dutyAssignments, personnel, setActiveTab, setSelectedPersonnel } = useCommand();
+  const { dutyAssignments, personnel, setActiveTab, setSelectedPersonnel, can } = useCommand();
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -70,13 +70,15 @@ export const DutyAssignmentView: React.FC = () => {
           </p>
         </div>
 
-        <button
-          onClick={() => setIsModalOpen(true)}
-          className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-lg shadow-sm transition-all"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Create Duty Assignment</span>
-        </button>
+        {can('duties:write') && (
+          <button
+            onClick={() => setIsModalOpen(true)}
+            className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-lg shadow-sm transition-all"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Create Duty Assignment</span>
+          </button>
+        )}
       </div>
 
       {/* Filter and Search Bar */}

@@ -14,19 +14,40 @@ datasource db {
 }
 
 model User {
-  id          String   @id
-  name        String
-  email       String   @unique
-  employeeId  String   @unique
-  role        String
-  designation String
-  department  String
-  badgeNumber String
-  avatar      String
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id           String   @id
+  name         String
+  email        String   @unique
+  employeeId   String   @unique
+  phone        String   @default("+91 94318 00000")
+  role         String
+  designation  String
+  department   String
+  badgeNumber  String
+  avatar       String
+  passwordHash String   @default("")
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  otpSessions OtpSession[]
 
   @@map("users")
+}
+
+model OtpSession {
+  id          String   @id
+  userId      String
+  employeeId  String
+  phone       String
+  otpCodeHash String
+  expiresAt   DateTime
+  used        Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, used])
+  @@map("otp_sessions")
 }
 
 model Personnel {

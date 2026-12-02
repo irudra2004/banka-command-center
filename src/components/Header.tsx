@@ -28,6 +28,8 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, onOpenNotificat
     logout,
     switchRole,
     apiMode,
+    authMode,
+    can,
     currentTime,
     notificationCount,
     demoSimulationActive,
@@ -100,6 +102,15 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, onOpenNotificat
                     DEMO DATA
                   </span>
                 ) : null}
+                {authMode === 'jwt' && (
+                  <span
+                    className="hidden xl:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-950 text-indigo-300 border border-indigo-800"
+                    title="Authenticated with signed JWT + RBAC"
+                  >
+                    <Shield className="w-2.5 h-2.5" />
+                    JWT VERIFIED
+                  </span>
+                )}
               </div>
               <p className="text-[11px] text-slate-300 truncate hidden sm:block">
                 Field Duty Monitoring, Supervision & Incident Response System
@@ -110,7 +121,8 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, onOpenNotificat
 
         {/* Right: Simulation Controls + Alerts Bell + Profile Dropdown */}
         <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
-          {/* Demo Mode Button Group */}
+          {/* Demo Mode Button Group (hidden for roles without demo:simulate) */}
+          {can('demo:simulate') && (
           <div className="relative">
             <div className="inline-flex rounded-md shadow-sm">
               <button
@@ -184,6 +196,7 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, onOpenNotificat
               </div>
             )}
           </div>
+          )}
 
           {/* Emergency Alert Bell */}
           <button

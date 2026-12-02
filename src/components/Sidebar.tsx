@@ -18,6 +18,7 @@ import {
   ShieldAlert
 } from 'lucide-react';
 import { useCommand } from '../context/CommandContext';
+import { canAccessTab } from '../utils/rbac';
 
 interface SidebarProps {
   collapsed: boolean;
@@ -33,6 +34,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCloseMobile,
 }) => {
   const {
+    currentUser,
     activeTab,
     setActiveTab,
     incidents,
@@ -106,7 +108,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Navigation Item List */}
         <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-1">
-          {navItems.map(item => {
+          {navItems
+            .filter(item => canAccessTab(currentUser?.role, item.id))
+            .map(item => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
 
@@ -153,10 +157,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {!collapsed && (
           <div className="p-3 border-t border-[#152e4d] bg-[#05111f] text-[11px] text-slate-400">
             <div className="flex items-center justify-between text-[10px] uppercase font-semibold text-slate-500 mb-1">
-              <span>District Sector</span>
-              <span className="text-emerald-400">DEFCON 4 (Nominal)</span>
+              <span>RBAC Scope</span>
+              <span className="text-emerald-400">DEFCON 4</span>
             </div>
-            <p className="truncate text-slate-300">Banka Central Dispatch</p>
+            <p className="truncate text-slate-200 font-semibold">{currentUser?.role || 'Guest'}</p>
             <p className="text-[10px] text-slate-500">Node: BR-BNK-DM-01</p>
           </div>
         )}

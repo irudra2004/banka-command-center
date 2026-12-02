@@ -1,5 +1,15 @@
-import React, { useState } from 'react';
-import { Shield, Lock, User as UserIcon, KeyRound, AlertCircle, ArrowLeft, CheckCircle2 } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import {
+  Shield,
+  Lock,
+  User as UserIcon,
+  KeyRound,
+  AlertCircle,
+  ArrowLeft,
+  CheckCircle2,
+  Smartphone,
+  Send,
+} from 'lucide-react';
 import { GovernmentEmblem } from './common/GovernmentEmblem';
 import { useCommand } from '../context/CommandContext';
 
@@ -9,32 +19,101 @@ interface LoginPageProps {
 }
 
 export const LoginPage: React.FC<LoginPageProps> = ({ onBackToLanding, onSuccess }) => {
-  const { users, login } = useCommand();
+  const {
+    users,
+    apiMode,
+    loginWithCredentials,
+    requestOtp,
+    verifyOtp,
+  } = useCommand();
+
+  const [authTab, setAuthTab] = useState<'passphrase' | 'otp'>('passphrase');
   const [selectedUserId, setSelectedUserId] = useState<string>(users[0]?.id || 'USR-001');
-  const [username, setUsername] = useState<string>(users[0]?.employeeId || 'ADM-BNK-001');
-  const [password, setPassword] = useState<string>('••••••••••••');
+  const [employeeId, setEmployeeId] = useState<string>(users[0]?.employeeId || 'ADM-BNK-001');
+  const [password, setPassword] = useState<string>('Banka@2026');
+  const [phone, setPhone] = useState<string>(users[0]?.phone || '+91 94318 10001');
+
+  const [otpSessionId, setOtpSessionId] = useState<string | null>(null);
+  const [otpMaskedPhone, setOtpMaskedPhone] = useState<string>('');
+  const [devOtpPreview, setDevOtpPreview] = useState<string | null>(null);
+  const [otpCode, setOtpCode] = useState<string>('');
+
   const [rememberMe, setRememberMe] = useState<boolean>(true);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (users.length > 0 && !users.some(u => u.id === selectedUserId)) {
+      setSelectedUserId(users[0].id);
+      setEmployeeId(users[0].employeeId);
+      if (users[0].phone) setPhone(users[0].phone);
+    }
+  }, [users, selectedUserId]);
 
   const handleUserSelect = (userId: string) => {
     setSelectedUserId(userId);
     const u = users.find(user => user.id === userId);
     if (u) {
-      setUsername(u.employeeId);
+      setEmployeeId(u.employeeId);
+      setPhone(u.phone || '');
+      setOtpSessionId(null);
+      setDevOtpPreview(null);
+      setOtpCode('');
+      setError(null);
     }
   };
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  const handlePassphraseSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
     setError(null);
 
-    setTimeout(() => {
-      login(selectedUserId);
-      setIsLoading(false);
+    try {
+      await loginWithCredentials(employeeId, password);
       onSuccess();
-    }, 500);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Authentication failed.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleRequestOtp = async () => {
+    setIsLoading(true);
+    setError(null);
+
+    try {
+      const res = await requestOtp(employeeId, phone || undefined);
+      setOtpSessionId(res.otpSessionId);
+      setOtpMaskedPhone(res.maskedPhone);
+      setDevOtpPreview(res.devOtp || null);
+      if (res.devOtp) {
+        setOtpCode(res.devOtp);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to dispatch OTP.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleOtpVerifySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!otpSessionId) {
+      await handleRequestOtp();
+      return;
+    }
+
+    setIsLoading(true);
+    setError(null);
+    try {
+      await verifyOtp(otpSessionId, otpCode, employeeId);
+      onSuccess();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'OTP verification failed.');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -62,8 +141,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onBackToLanding, onSuccess
         {/* Government Header Box */}
         <div className="text-center mb-6">
           <GovernmentEmblem size="xl" className="mx-auto mb-3" />
-          <h2 className="text-xs uppercase tracking-widest text-amber-500 font-bold">Government of Bihar</h2>
-          <h1 className="text-xl font-bold text-white tracking-tight">District Administration, Banka</h1>
+          <h2 className="text-xs uppercase tracking-widest text-amber-500 font-bold">
+            Government of Bihar
+          </h2>
+          <h1 className="text-xl font-bold text-white tracking-tight">
+            District Administration, Banka
+          </h1>
           <p className="text-xs text-slate-400 mt-1 max-w-xs mx-auto">
             Real-Time Field Duty Monitoring, Supervision & Incident Response System
           </p>
@@ -71,15 +154,49 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onBackToLanding, onSuccess
 
         {/* Login Card */}
         <div className="bg-slate-950/95 border border-slate-700/80 rounded-xl shadow-2xl p-6 sm:p-8 backdrop-blur">
-          <div className="flex items-center justify-between pb-4 mb-5 border-b border-slate-800">
+          <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-800">
             <div>
               <h3 className="text-sm font-semibold text-white">Administrative Portal Access</h3>
-              <p className="text-[11px] text-slate-400">Restricted for Authorized Personnel Only</p>
+              <p className="text-[11px] text-slate-400">JWT + Role-Based Access Enforced</p>
             </div>
             <div className="flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 text-[10px] font-semibold">
               <Shield className="w-3 h-3" />
-              <span>TLS 1.3 SECURE</span>
+              <span>{apiMode === 'live' ? 'JWT AUTH LIVE' : 'DEMO RBAC'}</span>
             </div>
+          </div>
+
+          {/* Auth Method Toggle */}
+          <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-900 rounded-lg border border-slate-800 mb-4 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthTab('passphrase');
+                setError(null);
+              }}
+              className={`py-1.5 px-2 rounded font-semibold flex items-center justify-center gap-1.5 transition-all ${
+                authTab === 'passphrase'
+                  ? 'bg-blue-600 text-white shadow'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              <span>Passphrase</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthTab('otp');
+                setError(null);
+              }}
+              className={`py-1.5 px-2 rounded font-semibold flex items-center justify-center gap-1.5 transition-all ${
+                authTab === 'otp'
+                  ? 'bg-blue-600 text-white shadow'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>2FA OTP Login</span>
+            </button>
           </div>
 
           {error && (
@@ -90,12 +207,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onBackToLanding, onSuccess
           )}
 
           {/* Quick Demo Role Picker */}
-          <div className="mb-5 bg-slate-900/90 border border-slate-800 p-3 rounded-lg">
+          <div className="mb-4 bg-slate-900/90 border border-slate-800 p-3 rounded-lg">
             <label className="text-[11px] font-semibold text-slate-300 block mb-2 flex items-center justify-between">
-              <span>Select Authorized Role (Demo Mode):</span>
-              <span className="text-blue-400 text-[10px]">1-Click Login</span>
+              <span>Select Authorized Role (Evaluator Fill):</span>
+              <span className="text-blue-400 text-[10px]">Pass: Banka@2026</span>
             </label>
-            <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+            <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
               {users.map(usr => (
                 <button
                   key={usr.id}
@@ -109,7 +226,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onBackToLanding, onSuccess
                 >
                   <div className="truncate">
                     <p className="font-semibold text-[11px]">{usr.name}</p>
-                    <p className="text-[10px] text-slate-400">{usr.role} • {usr.employeeId}</p>
+                    <p className="text-[10px] text-slate-400">
+                      {usr.role} • {usr.employeeId}
+                    </p>
                   </div>
                   {selectedUserId === usr.id && (
                     <CheckCircle2 className="w-3.5 h-3.5 text-blue-400 flex-shrink-0" />
@@ -119,73 +238,159 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onBackToLanding, onSuccess
             </div>
           </div>
 
-          <form onSubmit={handleLoginSubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Username / Employee ID
-              </label>
-              <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
-                  <UserIcon className="w-4 h-4" />
+          {authTab === 'passphrase' ? (
+            <form onSubmit={handlePassphraseSubmit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Username / Employee ID
+                </label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                    <UserIcon className="w-4 h-4" />
+                  </div>
+                  <input
+                    type="text"
+                    required
+                    value={employeeId}
+                    onChange={e => setEmployeeId(e.target.value)}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
+                    placeholder="e.g. ADM-BNK-001"
+                  />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Passphrase / Token
+                </label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                    <KeyRound className="w-4 h-4" />
+                  </div>
+                  <input
+                    type="password"
+                    required
+                    value={password}
+                    onChange={e => setPassword(e.target.value)}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
+                    placeholder="Enter passphrase"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between text-xs text-slate-400 pt-1">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={e => setRememberMe(e.target.checked)}
+                    className="rounded bg-slate-900 border-slate-700 text-blue-600 focus:ring-0 focus:ring-offset-0"
+                  />
+                  <span>Remember console</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    alert(
+                      'For password recovery, contact District Informatics Officer, NIC Banka (dio-banka@nic.in).'
+                    )
+                  }
+                  className="text-blue-400 hover:text-blue-300 transition-colors"
+                >
+                  Forgot credentials?
+                </button>
+              </div>
+
+              <button
+                type="submit"
+                disabled={isLoading}
+                className="w-full mt-2 py-2.5 px-4 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-lg shadow-md transition-all flex items-center justify-center gap-2 text-xs sm:text-sm disabled:opacity-50"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                {isLoading ? 'Verifying Credentials...' : 'Authenticate & Enter Command Room'}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleOtpVerifySubmit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Officer Employee ID
+                </label>
                 <input
                   type="text"
                   required
-                  value={username}
-                  onChange={e => setUsername(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
+                  value={employeeId}
+                  onChange={e => setEmployeeId(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                   placeholder="e.g. ADM-BNK-001"
                 />
               </div>
-            </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Passphrase / Token
-              </label>
-              <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
-                  <KeyRound className="w-4 h-4" />
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Registered Mobile Number (Optional Verification)
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={phone}
+                    onChange={e => setPhone(e.target.value)}
+                    className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    placeholder="+91 94318 10001"
+                  />
+                  <button
+                    type="button"
+                    disabled={isLoading}
+                    onClick={handleRequestOtp}
+                    className="px-3 py-2 bg-amber-600 hover:bg-amber-500 text-white font-semibold rounded-lg text-xs flex items-center gap-1.5 flex-shrink-0 disabled:opacity-50"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{otpSessionId ? 'Resend' : 'Send OTP'}</span>
+                  </button>
                 </div>
-                <input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={e => setPassword(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
-                  placeholder="••••••••••••"
-                />
               </div>
-            </div>
 
-            <div className="flex items-center justify-between text-xs text-slate-400 pt-1">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={rememberMe}
-                  onChange={e => setRememberMe(e.target.checked)}
-                  className="rounded bg-slate-900 border-slate-700 text-blue-600 focus:ring-0 focus:ring-offset-0"
-                />
-                <span>Remember console</span>
-              </label>
+              {otpSessionId && (
+                <div className="space-y-3 p-3 rounded-lg bg-slate-900 border border-blue-800/60">
+                  <div className="flex items-center justify-between text-[11px] text-slate-300">
+                    <span>OTP sent to {otpMaskedPhone}</span>
+                    {devOtpPreview && (
+                      <span className="font-mono font-bold text-emerald-400 bg-emerald-950 px-2 py-0.5 rounded border border-emerald-800">
+                        Dev OTP: {devOtpPreview}
+                      </span>
+                    )}
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      Enter 6-Digit OTP
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={6}
+                      value={otpCode}
+                      onChange={e => setOtpCode(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm font-mono tracking-widest text-center text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      placeholder="••••••"
+                    />
+                  </div>
+                </div>
+              )}
+
               <button
-                type="button"
-                onClick={() => alert('For password recovery, contact District Informatics Officer, NIC Banka (dio-banka@nic.in).')}
-                className="text-blue-400 hover:text-blue-300 transition-colors"
+                type="submit"
+                disabled={isLoading}
+                className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-lg shadow-md transition-all flex items-center justify-center gap-2 text-xs sm:text-sm disabled:opacity-50"
               >
-                Forgot credentials?
+                <Lock className="w-3.5 h-3.5" />
+                {isLoading
+                  ? 'Processing...'
+                  : otpSessionId
+                  ? 'Verify OTP & Enter Command Room'
+                  : 'Request 6-Digit OTP'}
               </button>
-            </div>
-
-            <button
-              type="submit"
-              disabled={isLoading}
-              className="w-full mt-2 py-2.5 px-4 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-lg shadow-md transition-all flex items-center justify-center gap-2 text-xs sm:text-sm disabled:opacity-50"
-            >
-              <Lock className="w-3.5 h-3.5" />
-              {isLoading ? 'Verifying Credentials...' : 'Authenticate & Enter Command Room'}
-            </button>
-          </form>
+            </form>
+          )}
 
           {/* Security Notice Box */}
           <div className="mt-5 p-3 rounded bg-slate-900/80 border border-slate-800 text-[11px] text-slate-400 space-y-1">

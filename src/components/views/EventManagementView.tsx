@@ -18,7 +18,7 @@ import { Badge } from '../common/Badge';
 import { CreateEventModal } from '../modals/CreateEventModal';
 
 export const EventManagementView: React.FC = () => {
-  const { events, geofences, setActiveTab } = useCommand();
+  const { events, geofences, setActiveTab, can } = useCommand();
 
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -62,20 +62,24 @@ export const EventManagementView: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            onClick={() => setIsCreateModalOpen(true)}
-            className="flex items-center gap-2 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-lg shadow-sm transition-all"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Add Event Operation</span>
-          </button>
-          <button
-            onClick={() => setActiveTab('duty-assignments')}
-            className="flex items-center gap-2 px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-lg shadow-sm transition-all"
-          >
-            <Calendar className="w-4 h-4" />
-            <span>Plan Event Roster</span>
-          </button>
+          {can('events:write') && (
+            <button
+              onClick={() => setIsCreateModalOpen(true)}
+              className="flex items-center gap-2 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-lg shadow-sm transition-all"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Event Operation</span>
+            </button>
+          )}
+          {can('duties:view') && (
+            <button
+              onClick={() => setActiveTab('duty-assignments')}
+              className="flex items-center gap-2 px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-lg shadow-sm transition-all"
+            >
+              <Calendar className="w-4 h-4" />
+              <span>Plan Event Roster</span>
+            </button>
+          )}
         </div>
       </div>
 

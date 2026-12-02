@@ -2,10 +2,11 @@ import { Router } from 'express';
 import { prisma } from '../config/database';
 import { mapAuditLog } from '../utils/mappers';
 import { recordAuditLog } from '../utils/audit';
+import { requirePermission } from '../middleware/auth.middleware';
 
 const router = Router();
 
-router.get('/', async (_req, res, next) => {
+router.get('/', requirePermission('audit:view'), async (_req, res, next) => {
   try {
     const logs = await prisma.auditLog.findMany({
       orderBy: { createdAt: 'desc' },
@@ -17,12 +18,12 @@ router.get('/', async (_req, res, next) => {
   }
 });
 
-router.post('/', async (req, res, next) => {
+router.post('/', requirePermission('settings:manage'), async (req, res, next) => {
   try {
-    const { user, role, action, module, status } = req.body;
+    const { action, module, status } = req.body;
     const created = await recordAuditLog({
-      user: user || 'System Automated Daemon',
-      role: role || 'System',
+      user: req.user!.name,
+      role: req.user!.role,
       action,
       module: module || 'Settings',
       ipDevice: req.ip || '10.24.1.10 (Banka NIC Intranet)',

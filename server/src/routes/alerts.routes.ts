@@ -2,10 +2,11 @@ import { Router } from 'express';
 import { prisma } from '../config/database';
 import { mapAlert, mapAuditLog } from '../utils/mappers';
 import { recordAuditLog } from '../utils/audit';
+import { requirePermission } from '../middleware/auth.middleware';
 
 const router = Router();
 
-router.get('/', async (_req, res, next) => {
+router.get('/', requirePermission('alerts:view'), async (_req, res, next) => {
   try {
     const alerts = await prisma.emergencyAlert.findMany({ orderBy: { createdAt: 'desc' } });
     res.json(alerts.map(mapAlert));
@@ -14,19 +15,20 @@ router.get('/', async (_req, res, next) => {
   }
 });
 
-router.put('/:id/acknowledge', async (req, res, next) => {
+router.put('/:id/acknowledge', requirePermission('alerts:acknowledge'), async (req, res, next) => {
   try {
-    const { actorName, actorRole } = req.body as { actorName?: string; actorRole?: string };
+    const id = String(req.params.id);
     const updated = await prisma.emergencyAlert.update({
-      where: { id: req.params.id },
+      where: { id },
       data: { status: 'Acknowledged' },
     });
 
     const log = await recordAuditLog({
-      user: actorName || 'Monitoring Officer',
-      role: actorRole || 'District Administrator',
-      action: `Alert ${req.params.id} acknowledged by ${actorName || 'Command Room'}`,
+      user: req.user!.name,
+      role: req.user!.role,
+      action: `Alert ${id} acknowledged by ${req.user!.name}`,
       module: 'Emergency Alert',
+      ipDevice: req.ip || '10.24.1.10',
       status: 'SUCCESS',
     });
 
@@ -36,19 +38,20 @@ router.put('/:id/acknowledge', async (req, res, next) => {
   }
 });
 
-router.put('/:id/escalate', async (req, res, next) => {
+router.put('/:id/escalate', requirePermission('alerts:escalate'), async (req, res, next) => {
   try {
-    const { actorName, actorRole } = req.body as { actorName?: string; actorRole?: string };
+    const id = String(req.params.id);
     const updated = await prisma.emergencyAlert.update({
-      where: { id: req.params.id },
+      where: { id },
       data: { severity: 'Critical' },
     });
 
     const log = await recordAuditLog({
-      user: actorName || 'Monitoring Officer',
-      role: actorRole || 'District Administrator',
-      action: `Alert ${req.params.id} escalated to VVIP District Emergency Command`,
+      user: req.user!.name,
+      role: req.user!.role,
+      action: `Alert ${id} escalated to VVIP District Emergency Command`,
       module: 'Emergency Alert',
+      ipDevice: req.ip || '10.24.1.10',
       status: 'WARNING',
     });
 

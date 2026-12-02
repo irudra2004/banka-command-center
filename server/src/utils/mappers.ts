@@ -25,6 +25,7 @@ export function mapUser(u: User) {
     name: u.name,
     email: u.email,
     employeeId: u.employeeId,
+    phone: u.phone,
     role: u.role,
     designation: u.designation,
     department: u.department,

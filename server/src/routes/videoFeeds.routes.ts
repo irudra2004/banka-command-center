@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { prisma } from '../config/database';
 import { mapVideoFeed } from '../utils/mappers';
+import { requirePermission } from '../middleware/auth.middleware';
 
 const router = Router();
 
-router.get('/', async (_req, res, next) => {
+router.get('/', requirePermission('video:view'), async (_req, res, next) => {
   try {
     const feeds = await prisma.videoFeed.findMany({ orderBy: { id: 'asc' } });
     res.json(feeds.map(mapVideoFeed));
@@ -13,11 +14,12 @@ router.get('/', async (_req, res, next) => {
   }
 });
 
-router.put('/:id', async (req, res, next) => {
+router.put('/:id', requirePermission('settings:manage'), async (req, res, next) => {
   try {
+    const id = String(req.params.id);
     const { status, bitrate, fps } = req.body;
     const updated = await prisma.videoFeed.update({
-      where: { id: req.params.id },
+      where: { id },
       data: {
         ...(status ? { status } : {}),
         ...(bitrate ? { bitrate } : {}),

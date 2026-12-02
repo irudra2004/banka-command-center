@@ -2,10 +2,11 @@ import { Router } from 'express';
 import { prisma } from '../config/database';
 import { mapGeofence, mapAuditLog } from '../utils/mappers';
 import { recordAuditLog } from '../utils/audit';
+import { requirePermission } from '../middleware/auth.middleware';
 
 const router = Router();
 
-router.get('/', async (_req, res, next) => {
+router.get('/', requirePermission('geofences:view'), async (_req, res, next) => {
   try {
     const zones = await prisma.geofenceZone.findMany({ orderBy: { id: 'asc' } });
     res.json(zones.map(mapGeofence));
@@ -14,7 +15,7 @@ router.get('/', async (_req, res, next) => {
   }
 });
 
-router.post('/', async (req, res, next) => {
+router.post('/', requirePermission('geofences:write'), async (req, res, next) => {
   try {
     const body = req.body;
     const count = await prisma.geofenceZone.count();
@@ -43,10 +44,11 @@ router.post('/', async (req, res, next) => {
     });
 
     const log = await recordAuditLog({
-      user: body.actorName || 'Command Supervisor',
-      role: body.actorRole || 'District Administrator',
+      user: req.user!.name,
+      role: req.user!.role,
       action: `Geofence boundary defined: ${created.name}`,
       module: 'Geofencing',
+      ipDevice: req.ip || '10.24.1.10',
       status: 'SUCCESS',
     });
 
@@ -56,14 +58,15 @@ router.post('/', async (req, res, next) => {
   }
 });
 
-router.put('/:id', async (req, res, next) => {
+router.put('/:id', requirePermission('geofences:write'), async (req, res, next) => {
   try {
+    const id = String(req.params.id);
     const body = req.body;
-    const existing = await prisma.geofenceZone.findUnique({ where: { id: req.params.id } });
+    const existing = await prisma.geofenceZone.findUnique({ where: { id } });
     if (!existing) return res.status(404).json({ error: 'Geofence not found' });
 
     const updated = await prisma.geofenceZone.update({
-      where: { id: req.params.id },
+      where: { id },
       data: {
         ...(body.name ? { name: body.name } : {}),
         ...(body.status ? { status: body.status } : {}),
@@ -83,9 +86,10 @@ router.put('/:id', async (req, res, next) => {
   }
 });
 
-router.delete('/:id', async (req, res, next) => {
+router.delete('/:id', requirePermission('geofences:write'), async (req, res, next) => {
   try {
-    await prisma.geofenceZone.delete({ where: { id: req.params.id } });
+    const id = String(req.params.id);
+    await prisma.geofenceZone.delete({ where: { id } });
     res.json({ ok: true });
   } catch (err) {
     next(err);

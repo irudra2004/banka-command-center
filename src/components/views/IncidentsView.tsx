@@ -24,6 +24,7 @@ export const IncidentsView: React.FC = () => {
     setActiveTab,
     setSelectedIncident,
     triggerSimulatedIncident,
+    can,
   } = useCommand();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -95,21 +96,25 @@ export const IncidentsView: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            onClick={triggerSimulatedIncident}
-            className="flex items-center gap-1.5 px-3 py-2 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 font-semibold rounded-lg transition-colors"
-            title="Inject simulated incident into control room"
-          >
-            <Zap className="w-4 h-4 text-amber-600" />
-            <span>Simulate Incident</span>
-          </button>
-          <button
-            onClick={() => setIsReportModalOpen(true)}
-            className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-500 text-white font-semibold rounded-lg shadow-sm transition-all"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Report Incident</span>
-          </button>
+          {can('demo:simulate') && (
+            <button
+              onClick={triggerSimulatedIncident}
+              className="flex items-center gap-1.5 px-3 py-2 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 font-semibold rounded-lg transition-colors"
+              title="Inject simulated incident into control room"
+            >
+              <Zap className="w-4 h-4 text-amber-600" />
+              <span>Simulate Incident</span>
+            </button>
+          )}
+          {can('incidents:create') && (
+            <button
+              onClick={() => setIsReportModalOpen(true)}
+              className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-500 text-white font-semibold rounded-lg shadow-sm transition-all"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Report Incident</span>
+            </button>
+          )}
         </div>
       </div>
 

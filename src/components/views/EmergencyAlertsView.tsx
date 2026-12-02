@@ -30,6 +30,7 @@ export const EmergencyAlertsView: React.FC = () => {
     setActiveTab,
     setSelectedPersonnel,
     setSelectedIncident,
+    can,
   } = useCommand();
 
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -220,7 +221,7 @@ export const EmergencyAlertsView: React.FC = () => {
                 {/* Section 10 Action Buttons (Acknowledge, Assign, View Location, Escalate, Resolve) */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    {isUnack && (
+                    {isUnack && can('alerts:acknowledge') && (
                       <button
                         onClick={() => acknowledgeAlert(alert.id)}
                         className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-lg shadow-sm transition-colors flex items-center gap-1.5"
@@ -238,21 +239,23 @@ export const EmergencyAlertsView: React.FC = () => {
                       <span>View Location</span>
                     </button>
 
-                    <button
-                      onClick={() => {
-                        if (alert.incidentId) {
-                          setActiveTab('incidents');
-                        } else {
-                          setActiveTab('personnel');
-                        }
-                      }}
-                      className="px-3.5 py-2 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 font-semibold rounded-lg transition-colors flex items-center gap-1.5"
-                    >
-                      <Send className="w-3.5 h-3.5 text-blue-600" />
-                      <span>Assign Response Team</span>
-                    </button>
+                    {can('incidents:manage') && (
+                      <button
+                        onClick={() => {
+                          if (alert.incidentId) {
+                            setActiveTab('incidents');
+                          } else {
+                            setActiveTab('personnel');
+                          }
+                        }}
+                        className="px-3.5 py-2 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 font-semibold rounded-lg transition-colors flex items-center gap-1.5"
+                      >
+                        <Send className="w-3.5 h-3.5 text-blue-600" />
+                        <span>Assign Response Team</span>
+                      </button>
+                    )}
 
-                    {alert.severity !== 'Critical' && (
+                    {alert.severity !== 'Critical' && can('alerts:escalate') && (
                       <button
                         onClick={() => escalateAlert(alert.id)}
                         className="px-3.5 py-2 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 font-semibold rounded-lg transition-colors flex items-center gap-1.5"
@@ -263,7 +266,7 @@ export const EmergencyAlertsView: React.FC = () => {
                     )}
                   </div>
 
-                  {alert.status !== 'Resolved' && (
+                  {alert.status !== 'Resolved' && can('incidents:manage') && (
                     <button
                       onClick={() => {
                         if (alert.incidentId) {

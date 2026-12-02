@@ -3,17 +3,19 @@ import { prisma } from '../config/database';
 import { resetDatabaseToBaseline } from '../utils/seedData';
 import { mapPersonnel, mapAlert, mapIncident, mapAuditLog } from '../utils/mappers';
 import { recordAuditLog } from '../utils/audit';
+import { requirePermission } from '../middleware/auth.middleware';
 
 const router = Router();
 
-router.post('/reset', async (_req, res, next) => {
+router.post('/reset', requirePermission('demo:simulate'), async (req, res, next) => {
   try {
     await resetDatabaseToBaseline();
     const log = await recordAuditLog({
-      user: 'District Administrator',
-      role: 'District Administrator',
+      user: req.user!.name,
+      role: req.user!.role,
       action: 'System database dataset restored to baseline',
       module: 'Settings',
+      ipDevice: req.ip || '10.24.1.10',
       status: 'SUCCESS',
     });
     res.json({ ok: true, auditLog: mapAuditLog(log) });
@@ -22,7 +24,7 @@ router.post('/reset', async (_req, res, next) => {
   }
 });
 
-router.post('/simulate-breach', async (_req, res, next) => {
+router.post('/simulate-breach', requirePermission('demo:simulate'), async (req, res, next) => {
   try {
     const targetId = 'OFF-1042';
     const updatedPersonnel = await prisma.personnel.update({
@@ -57,10 +59,11 @@ router.post('/simulate-breach', async (_req, res, next) => {
     });
 
     const log = await recordAuditLog({
-      user: 'Automated Geofence Radar',
-      role: 'Automated Daemon',
-      action: 'Geofence breach detected for Insp. Rajesh Kumar Singh (+480m)',
+      user: req.user!.name,
+      role: req.user!.role,
+      action: 'Simulated geofence breach detected for Insp. Rajesh Kumar Singh (+480m)',
       module: 'Geofencing',
+      ipDevice: req.ip || '10.24.1.10',
       status: 'WARNING',
     });
 
@@ -74,7 +77,7 @@ router.post('/simulate-breach', async (_req, res, next) => {
   }
 });
 
-router.post('/simulate-incident', async (_req, res, next) => {
+router.post('/simulate-incident', requirePermission('demo:simulate'), async (req, res, next) => {
   try {
     const incId = `INC-2026-${Math.floor(100 + Math.random() * 900)}`;
     const incident = await prisma.incident.create({
@@ -123,10 +126,11 @@ router.post('/simulate-incident', async (_req, res, next) => {
     });
 
     const log = await recordAuditLog({
-      user: 'SI Manoj Pandey (OFF-1055)',
-      role: 'Field Officer',
-      action: `New incident reported: ${incident.title} at ${incident.address}`,
+      user: req.user!.name,
+      role: req.user!.role,
+      action: `Simulated incident reported: ${incident.title} at ${incident.address}`,
       module: 'Incident Response',
+      ipDevice: req.ip || '10.24.1.10',
       status: 'WARNING',
     });
 

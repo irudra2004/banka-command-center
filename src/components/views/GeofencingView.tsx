@@ -18,7 +18,7 @@ import { Badge } from '../common/Badge';
 import { CreateGeofenceModal } from '../modals/CreateGeofenceModal';
 
 export const GeofencingView: React.FC = () => {
-  const { geofences, personnel, setActiveTab, setSelectedPersonnel, triggerSimulatedBreach } = useCommand();
+  const { geofences, personnel, setActiveTab, setSelectedPersonnel, triggerSimulatedBreach, can } = useCommand();
 
   const [isModalOpen, setIsModalOpen] = useState(false);
 
@@ -44,21 +44,25 @@ export const GeofencingView: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            onClick={triggerSimulatedBreach}
-            className="flex items-center gap-1.5 px-3 py-2 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 font-semibold rounded-lg transition-colors"
-            title="Test real-time breach detection"
-          >
-            <AlertTriangle className="w-4 h-4 text-amber-600" />
-            <span>Simulate Breach</span>
-          </button>
-          <button
-            onClick={() => setIsModalOpen(true)}
-            className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-lg shadow-sm transition-all"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Create Geofence Zone</span>
-          </button>
+          {can('demo:simulate') && (
+            <button
+              onClick={triggerSimulatedBreach}
+              className="flex items-center gap-1.5 px-3 py-2 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 font-semibold rounded-lg transition-colors"
+              title="Test real-time breach detection"
+            >
+              <AlertTriangle className="w-4 h-4 text-amber-600" />
+              <span>Simulate Breach</span>
+            </button>
+          )}
+          {can('geofences:write') && (
+            <button
+              onClick={() => setIsModalOpen(true)}
+              className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-lg shadow-sm transition-all"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Create Geofence Zone</span>
+            </button>
+          )}
         </div>
       </div>
 

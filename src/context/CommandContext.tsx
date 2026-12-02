@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import {
   User,
+  UserRole,
   Personnel,
   GeofenceZone,
   DutyAssignment,
@@ -9,7 +10,7 @@ import {
   VideoFeed,
   SystemEvent,
   AuditLog,
-  ChatMessage
+  ChatMessage,
 } from '../types';
 import {
   INITIAL_USERS,
@@ -21,15 +22,36 @@ import {
   INITIAL_VIDEO_FEEDS,
   INITIAL_EVENTS,
   INITIAL_AUDIT_LOGS,
-  INITIAL_MESSAGES
+  INITIAL_MESSAGES,
 } from '../data/mockData';
-import { commandApi } from '../services/api';
+import {
+  commandApi,
+  getAuthToken,
+  setAuthToken,
+  ApiError,
+  RequestOtpResponse,
+} from '../services/api';
+import {
+  Permission,
+  ROLE_PERMISSIONS,
+  hasPermission,
+  canAccessTab,
+} from '../utils/rbac';
 
 interface CommandContextType {
   users: User[];
   currentUser: User | null;
   isAuthenticated: boolean;
+  authMode: 'jwt' | 'demo';
+  permissions: Permission[];
+  can: (permission: Permission) => boolean;
+  permissionError: string | null;
+  clearPermissionError: () => void;
+
   login: (userId: string) => void;
+  loginWithCredentials: (employeeId: string, password: string) => Promise<void>;
+  requestOtp: (employeeId: string, phone?: string) => Promise<RequestOtpResponse>;
+  verifyOtp: (otpSessionId: string, otpCode: string, fallbackEmployeeId?: string) => Promise<void>;
   logout: () => void;
   switchRole: (roleUser: User) => void;
 
@@ -87,10 +109,13 @@ const CommandContext = createContext<CommandContextType | undefined>(undefined);
 
 export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [users, setUsers] = useState<User[]>(INITIAL_USERS);
-  const [currentUser, setCurrentUser] = useState<User | null>(INITIAL_USERS[0]);
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(true);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [authMode, setAuthMode] = useState<'jwt' | 'demo'>('demo');
+  const [permissions, setPermissions] = useState<Permission[]>([]);
+  const [permissionError, setPermissionError] = useState<string | null>(null);
   const [apiMode, setApiMode] = useState<'connecting' | 'live' | 'fallback'>('connecting');
-  const [activeTab, setActiveTab] = useState<string>('overview');
+  const [activeTab, setActiveTabState] = useState<string>('overview');
 
   const [personnel, setPersonnel] = useState<Personnel[]>(INITIAL_PERSONNEL);
   const [selectedPersonnel, setSelectedPersonnel] = useState<Personnel | null>(null);
@@ -113,33 +138,103 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [demoSimulationActive, setDemoSimulationActive] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<string>('');
 
-  const refreshFromBackend = useCallback(async () => {
-    try {
-      const payload = await commandApi.bootstrap();
-      setUsers(payload.users);
-      setCurrentUser(prev => {
-        if (!prev) return payload.users[0] || null;
-        return payload.users.find(u => u.id === prev.id) || payload.users[0] || null;
-      });
-      setPersonnel(payload.personnel);
-      setGeofences(payload.geofences);
-      setDutyAssignments(payload.dutyAssignments);
-      setIncidents(payload.incidents);
-      setEmergencyAlerts(payload.emergencyAlerts);
-      setVideoFeeds(payload.videoFeeds);
-      setEvents(payload.events);
-      setAuditLogs(payload.auditLogs);
-      setMessages(payload.messages);
-      setApiMode('live');
-    } catch {
-      // Backend not reachable (e.g. static GitHub Pages deploy without hosted API) -> keep fallback mock dataset
-      setApiMode('fallback');
+  // Store fallback OTP codes locally when backend is offline (GitHub Pages mode)
+  const [demoOtpStore, setDemoOtpStore] = useState<Record<string, { employeeId: string; code: string }>>({});
+
+  const clearPermissionError = useCallback(() => setPermissionError(null), []);
+
+  const handleApiError = useCallback((err: unknown) => {
+    if (err instanceof ApiError) {
+      if (err.status === 401) {
+        setAuthToken(null);
+        setIsAuthenticated(false);
+        setCurrentUser(null);
+        setPermissions([]);
+        setAuthMode('demo');
+        setPermissionError('Session expired or invalid. Please authenticate again.');
+        return;
+      }
+      if (err.status === 403) {
+        setPermissionError(err.message);
+        return;
+      }
     }
+    setPermissionError(err instanceof Error ? err.message : 'Request failed');
   }, []);
 
-  // Load initial database state on mount
+  const can = useCallback(
+    (permission: Permission) => {
+      if (permissions.length > 0) return permissions.includes(permission);
+      return hasPermission(currentUser?.role, permission);
+    },
+    [permissions, currentUser]
+  );
+
+  const setActiveTab = useCallback(
+    (tab: string) => {
+      if (currentUser && !canAccessTab(currentUser.role, tab)) {
+        setPermissionError(
+          `Access restricted: "${currentUser.role}" cannot open "${tab}" module.`
+        );
+        return;
+      }
+      setActiveTabState(tab);
+    },
+    [currentUser]
+  );
+
+  const refreshFromBackend = useCallback(async () => {
+    const payload = await commandApi.bootstrap();
+    setUsers(payload.users);
+    setPersonnel(payload.personnel);
+    setGeofences(payload.geofences);
+    setDutyAssignments(payload.dutyAssignments);
+    setIncidents(payload.incidents);
+    setEmergencyAlerts(payload.emergencyAlerts);
+    setVideoFeeds(payload.videoFeeds);
+    setEvents(payload.events);
+    setAuditLogs(payload.auditLogs);
+    setMessages(payload.messages);
+    setApiMode('live');
+  }, []);
+
+  // Initialize connection & restore JWT session on mount
   useEffect(() => {
-    void refreshFromBackend();
+    let mounted = true;
+    const init = async () => {
+      try {
+        await commandApi.health();
+        const availableUsers = await commandApi.getAuthUsers();
+        if (!mounted) return;
+        setUsers(availableUsers);
+        setApiMode('live');
+
+        const token = getAuthToken();
+        if (token) {
+          try {
+            const session = await commandApi.me();
+            if (!mounted) return;
+            setCurrentUser(session.user);
+            setPermissions(session.permissions);
+            setAuthMode('jwt');
+            setIsAuthenticated(true);
+            await refreshFromBackend();
+          } catch {
+            setAuthToken(null);
+            if (!mounted) return;
+            setIsAuthenticated(false);
+            setCurrentUser(null);
+          }
+        }
+      } catch {
+        if (!mounted) return;
+        setApiMode('fallback');
+      }
+    };
+    void init();
+    return () => {
+      mounted = false;
+    };
   }, [refreshFromBackend]);
 
   // Clock in IST
@@ -181,52 +276,133 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [currentUser]
   );
 
+  const applyAuthenticatedUser = useCallback(
+    (user: User, perms?: Permission[], mode: 'jwt' | 'demo' = 'demo') => {
+      const resolvedPerms = perms || ROLE_PERMISSIONS[user.role as UserRole] || [];
+      setCurrentUser(user);
+      setPermissions(resolvedPerms);
+      setAuthMode(mode);
+      setIsAuthenticated(true);
+      setPermissionError(null);
+      setActiveTabState(prev => (canAccessTab(user.role, prev) ? prev : 'overview'));
+    },
+    []
+  );
+
+  const loginWithCredentials = async (employeeId: string, password: string) => {
+    const normalizedId = employeeId.trim().toUpperCase();
+    if (apiMode === 'live') {
+      const res = await commandApi.login({ employeeId: normalizedId, password });
+      setAuthToken(res.token);
+      applyAuthenticatedUser(res.user, res.permissions, 'jwt');
+      await refreshFromBackend();
+      return;
+    }
+
+    // Fallback static demo verification
+    const u = users.find(usr => usr.employeeId.toUpperCase() === normalizedId);
+    if (!u) {
+      throw new Error('No active officer found with that Employee ID.');
+    }
+    if (!password || (password !== 'Banka@2026' && password !== '••••••••••••')) {
+      throw new Error('Invalid passphrase. Default evaluator passphrase is Banka@2026.');
+    }
+    applyAuthenticatedUser(u, undefined, 'demo');
+    addAuditLog(`Demo login: ${u.name} (${u.role})`, 'Authentication', 'SUCCESS');
+  };
+
+  const requestOtp = async (employeeId: string, phone?: string): Promise<RequestOtpResponse> => {
+    const normalizedId = employeeId.trim().toUpperCase();
+    if (apiMode === 'live') {
+      return commandApi.requestOtp({ employeeId: normalizedId, phone });
+    }
+
+    const u = users.find(usr => usr.employeeId.toUpperCase() === normalizedId);
+    if (!u) {
+      throw new Error('No active officer found with that Employee ID.');
+    }
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    const otpSessionId = `DEMO-OTP-${Date.now()}`;
+    setDemoOtpStore(prev => ({
+      ...prev,
+      [otpSessionId]: { employeeId: u.employeeId, code },
+    }));
+    return {
+      otpSessionId,
+      maskedPhone: '+91 ****0001',
+      expiresInSeconds: 300,
+      devOtp: code,
+    };
+  };
+
+  const verifyOtp = async (otpSessionId: string, otpCode: string, fallbackEmployeeId?: string) => {
+    if (apiMode === 'live') {
+      const res = await commandApi.verifyOtp({ otpSessionId, otpCode });
+      setAuthToken(res.token);
+      applyAuthenticatedUser(res.user, res.permissions, 'jwt');
+      await refreshFromBackend();
+      return;
+    }
+
+    const entry = demoOtpStore[otpSessionId];
+    if (!entry || entry.code !== otpCode.trim()) {
+      throw new Error('Invalid or expired OTP code.');
+    }
+    const u =
+      users.find(usr => usr.employeeId === entry.employeeId) ||
+      users.find(usr => usr.employeeId === fallbackEmployeeId) ||
+      users[0];
+    applyAuthenticatedUser(u, undefined, 'demo');
+    addAuditLog(`OTP-verified demo login: ${u.name} (${u.role})`, 'Authentication', 'SUCCESS');
+  };
+
   const login = (userId: string) => {
     const u = users.find(usr => usr.id === userId) || users[0];
-    setCurrentUser(u);
-    setIsAuthenticated(true);
-
     if (apiMode === 'live') {
       void commandApi
-        .login({ userId: u.id })
-        .then(res => {
-          setCurrentUser(res.user);
-          setAuditLogs(prev => [res.auditLog, ...prev]);
+        .login({ userId: u.id, password: 'Banka@2026' })
+        .then(async res => {
+          setAuthToken(res.token);
+          applyAuthenticatedUser(res.user, res.permissions, 'jwt');
+          await refreshFromBackend();
         })
-        .catch(() => addAuditLog(`User logged in: ${u.name} (${u.role})`, 'Authentication', 'SUCCESS'));
-    } else {
-      addAuditLog(`User logged in: ${u.name} (${u.role})`, 'Authentication', 'SUCCESS');
+        .catch(handleApiError);
+      return;
     }
+    applyAuthenticatedUser(u, undefined, 'demo');
+    addAuditLog(`User logged in: ${u.name} (${u.role})`, 'Authentication', 'SUCCESS');
   };
 
   const logout = () => {
     const userToLog = currentUser;
+    if (apiMode === 'live' && getAuthToken()) {
+      void commandApi.logout().catch(() => undefined);
+    }
+    setAuthToken(null);
     setIsAuthenticated(false);
-    if (userToLog && apiMode === 'live') {
-      void commandApi
-        .logout({ userName: userToLog.name, userRole: userToLog.role })
-        .then(res => {
-          if (res.auditLog) setAuditLogs(prev => [res.auditLog!, ...prev]);
-        })
-        .catch(() => addAuditLog(`User logged out: ${userToLog.name}`, 'Authentication', 'SUCCESS'));
-    } else if (userToLog) {
+    setCurrentUser(null);
+    setPermissions([]);
+    setAuthMode('demo');
+    setActiveTabState('overview');
+    if (userToLog) {
       addAuditLog(`User logged out: ${userToLog.name}`, 'Authentication', 'SUCCESS');
     }
   };
 
   const switchRole = (roleUser: User) => {
-    setCurrentUser(roleUser);
-    if (apiMode === 'live') {
+    if (apiMode === 'live' && getAuthToken()) {
       void commandApi
         .switchRole(roleUser.id)
-        .then(res => {
-          setCurrentUser(res.user);
-          setAuditLogs(prev => [res.auditLog, ...prev]);
+        .then(async res => {
+          setAuthToken(res.token);
+          applyAuthenticatedUser(res.user, res.permissions, 'jwt');
+          await refreshFromBackend();
         })
-        .catch(() => addAuditLog(`Switched active view role to: ${roleUser.role}`, 'Settings', 'SUCCESS'));
-    } else {
-      addAuditLog(`Switched active view role to: ${roleUser.role}`, 'Settings', 'SUCCESS');
+        .catch(handleApiError);
+      return;
     }
+    applyAuthenticatedUser(roleUser, undefined, 'demo');
+    addAuditLog(`Switched active view role to: ${roleUser.role}`, 'Settings', 'SUCCESS');
   };
 
   // Demo Simulation Heartbeat
@@ -278,7 +454,11 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const triggerSimulatedBreach = () => {
-    if (apiMode === 'live') {
+    if (!can('demo:simulate')) {
+      setPermissionError(`Role "${currentUser?.role}" is not authorized to run simulation drills.`);
+      return;
+    }
+    if (apiMode === 'live' && getAuthToken()) {
       void commandApi
         .simulateBreach()
         .then(res => {
@@ -286,7 +466,7 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
           setEmergencyAlerts(prev => [res.alert, ...prev]);
           setAuditLogs(prev => [res.auditLog, ...prev]);
         })
-        .catch(() => triggerSimulatedBreachLocal());
+        .catch(handleApiError);
       return;
     }
     triggerSimulatedBreachLocal();
@@ -335,7 +515,11 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const triggerSimulatedIncident = () => {
-    if (apiMode === 'live') {
+    if (!can('demo:simulate')) {
+      setPermissionError(`Role "${currentUser?.role}" is not authorized to run simulation drills.`);
+      return;
+    }
+    if (apiMode === 'live' && getAuthToken()) {
       void commandApi
         .simulateIncident()
         .then(res => {
@@ -343,7 +527,7 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
           setEmergencyAlerts(prev => [res.alert, ...prev]);
           setAuditLogs(prev => [res.auditLog, ...prev]);
         })
-        .catch(() => triggerSimulatedIncidentLocal());
+        .catch(handleApiError);
       return;
     }
     triggerSimulatedIncidentLocal();
@@ -399,11 +583,15 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const resetDemoData = () => {
-    if (apiMode === 'live') {
+    if (!can('demo:simulate')) {
+      setPermissionError(`Role "${currentUser?.role}" is not authorized to reset baseline data.`);
+      return;
+    }
+    if (apiMode === 'live' && getAuthToken()) {
       void commandApi
         .resetBaseline()
         .then(() => refreshFromBackend())
-        .catch(() => resetDemoDataLocal());
+        .catch(handleApiError);
       return;
     }
     resetDemoDataLocal();
@@ -427,13 +615,13 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const addDutyAssignment = (duty: Omit<DutyAssignment, 'id'>) => {
-    if (apiMode === 'live') {
+    if (!can('duties:write')) {
+      setPermissionError(`Access denied: "${currentUser?.role}" cannot create duty assignments.`);
+      return;
+    }
+    if (apiMode === 'live' && getAuthToken()) {
       void commandApi
-        .createDuty({
-          ...duty,
-          actorName: currentUser?.name,
-          actorRole: currentUser?.role,
-        })
+        .createDuty(duty)
         .then(res => {
           setDutyAssignments(prev => [res.duty, ...prev]);
           if (res.personnel) {
@@ -441,7 +629,7 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
           }
           setAuditLogs(prev => [res.auditLog, ...prev]);
         })
-        .catch(() => addDutyAssignmentLocal(duty));
+        .catch(handleApiError);
       return;
     }
     addDutyAssignmentLocal(duty);
@@ -473,18 +661,18 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const addGeofence = (zone: Omit<GeofenceZone, 'id'>) => {
-    if (apiMode === 'live') {
+    if (!can('geofences:write')) {
+      setPermissionError(`Access denied: "${currentUser?.role}" cannot define geofence boundaries.`);
+      return;
+    }
+    if (apiMode === 'live' && getAuthToken()) {
       void commandApi
-        .createGeofence({
-          ...zone,
-          actorName: currentUser?.name,
-          actorRole: currentUser?.role,
-        })
+        .createGeofence(zone)
         .then(res => {
           setGeofences(prev => [...prev, res.geofence]);
           setAuditLogs(prev => [res.auditLog, ...prev]);
         })
-        .catch(() => addGeofenceLocal(zone));
+        .catch(handleApiError);
       return;
     }
     addGeofenceLocal(zone);
@@ -497,19 +685,21 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
     addAuditLog(`Geofence boundary defined: ${zone.name}`, 'Geofencing', 'SUCCESS');
   };
 
-  const addEvent = (eventData: Omit<SystemEvent, 'id' | 'deployedPersonnelCount' | 'activeIncidentsCount'>) => {
-    if (apiMode === 'live') {
+  const addEvent = (
+    eventData: Omit<SystemEvent, 'id' | 'deployedPersonnelCount' | 'activeIncidentsCount'>
+  ) => {
+    if (!can('events:write')) {
+      setPermissionError(`Access denied: "${currentUser?.role}" cannot create district events.`);
+      return;
+    }
+    if (apiMode === 'live' && getAuthToken()) {
       void commandApi
-        .createEvent({
-          ...eventData,
-          actorName: currentUser?.name,
-          actorRole: currentUser?.role,
-        })
+        .createEvent(eventData)
         .then(res => {
           setEvents(prev => [res.event, ...prev]);
           setAuditLogs(prev => [res.auditLog, ...prev]);
         })
-        .catch(() => addEventLocal(eventData));
+        .catch(handleApiError);
       return;
     }
     addEventLocal(eventData);
@@ -530,13 +720,13 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const reportIncident = (incident: Omit<Incident, 'id' | 'timeline'>) => {
-    if (apiMode === 'live') {
+    if (!can('incidents:create')) {
+      setPermissionError(`Access denied: "${currentUser?.role}" cannot report operational incidents.`);
+      return;
+    }
+    if (apiMode === 'live' && getAuthToken()) {
       void commandApi
-        .reportIncident({
-          ...incident,
-          actorName: currentUser?.name,
-          actorRole: currentUser?.role,
-        })
+        .reportIncident(incident)
         .then(res => {
           setIncidents(prev => [res.incident, ...prev]);
           if (res.alert) {
@@ -544,7 +734,7 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
           }
           setAuditLogs(prev => [res.auditLog, ...prev]);
         })
-        .catch(() => reportIncidentLocal(incident));
+        .catch(handleApiError);
       return;
     }
     reportIncidentLocal(incident);
@@ -588,17 +778,18 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const acknowledgeAlert = (alertId: string) => {
-    if (apiMode === 'live') {
+    if (!can('alerts:acknowledge')) {
+      setPermissionError(`Access denied: "${currentUser?.role}" cannot acknowledge alerts.`);
+      return;
+    }
+    if (apiMode === 'live' && getAuthToken()) {
       void commandApi
-        .acknowledgeAlert(alertId, {
-          actorName: currentUser?.name,
-          actorRole: currentUser?.role,
-        })
+        .acknowledgeAlert(alertId)
         .then(res => {
           setEmergencyAlerts(prev => prev.map(a => (a.id === alertId ? res.alert : a)));
           setAuditLogs(prev => [res.auditLog, ...prev]);
         })
-        .catch(() => acknowledgeAlertLocal(alertId));
+        .catch(handleApiError);
       return;
     }
     acknowledgeAlertLocal(alertId);
@@ -612,17 +803,18 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const escalateAlert = (alertId: string) => {
-    if (apiMode === 'live') {
+    if (!can('alerts:escalate')) {
+      setPermissionError(`Access denied: "${currentUser?.role}" cannot escalate alerts to District Command.`);
+      return;
+    }
+    if (apiMode === 'live' && getAuthToken()) {
       void commandApi
-        .escalateAlert(alertId, {
-          actorName: currentUser?.name,
-          actorRole: currentUser?.role,
-        })
+        .escalateAlert(alertId)
         .then(res => {
           setEmergencyAlerts(prev => prev.map(a => (a.id === alertId ? res.alert : a)));
           setAuditLogs(prev => [res.auditLog, ...prev]);
         })
-        .catch(() => escalateAlertLocal(alertId));
+        .catch(handleApiError);
       return;
     }
     escalateAlertLocal(alertId);
@@ -636,18 +828,18 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const assignResponseTeam = (incidentId: string, teamMembers: string[]) => {
-    if (apiMode === 'live') {
+    if (!can('incidents:manage')) {
+      setPermissionError(`Access denied: "${currentUser?.role}" cannot dispatch response teams.`);
+      return;
+    }
+    if (apiMode === 'live' && getAuthToken()) {
       void commandApi
-        .dispatchIncidentTeam(incidentId, {
-          teamMembers,
-          actorName: currentUser?.name,
-          actorRole: currentUser?.role,
-        })
+        .dispatchIncidentTeam(incidentId, { teamMembers })
         .then(res => {
           setIncidents(prev => prev.map(inc => (inc.id === incidentId ? res.incident : inc)));
           setAuditLogs(prev => [res.auditLog, ...prev]);
         })
-        .catch(() => assignResponseTeamLocal(incidentId, teamMembers));
+        .catch(handleApiError);
       return;
     }
     assignResponseTeamLocal(incidentId, teamMembers);
@@ -679,13 +871,13 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const resolveIncident = (incidentId: string, notes?: string) => {
-    if (apiMode === 'live') {
+    if (!can('incidents:manage')) {
+      setPermissionError(`Access denied: "${currentUser?.role}" cannot resolve incidents.`);
+      return;
+    }
+    if (apiMode === 'live' && getAuthToken()) {
       void commandApi
-        .resolveIncident(incidentId, {
-          notes,
-          actorName: currentUser?.name,
-          actorRole: currentUser?.role,
-        })
+        .resolveIncident(incidentId, { notes })
         .then(res => {
           setIncidents(prev => prev.map(inc => (inc.id === incidentId ? res.incident : inc)));
           setEmergencyAlerts(prev =>
@@ -693,7 +885,7 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
           );
           setAuditLogs(prev => [res.auditLog, ...prev]);
         })
-        .catch(() => resolveIncidentLocal(incidentId, notes));
+        .catch(handleApiError);
       return;
     }
     resolveIncidentLocal(incidentId, notes);
@@ -731,12 +923,13 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const sendEmergencyBroadcast = (text: string, recipientGroup: ChatMessage['recipientGroup']) => {
-    if (apiMode === 'live') {
+    if (!can('communication:send')) {
+      setPermissionError(`Access denied: "${currentUser?.role}" cannot transmit command broadcasts.`);
+      return;
+    }
+    if (apiMode === 'live' && getAuthToken()) {
       void commandApi
         .sendBroadcast({
-          senderId: currentUser?.id || 'USR-001',
-          senderName: currentUser?.name || 'DM Banka',
-          senderRole: currentUser?.role || 'District Administrator',
           recipientGroup,
           text,
           isUrgent: true,
@@ -745,7 +938,7 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
           setMessages(prev => [res.message, ...prev]);
           setAuditLogs(prev => [res.auditLog, ...prev]);
         })
-        .catch(() => sendEmergencyBroadcastLocal(text, recipientGroup));
+        .catch(handleApiError);
       return;
     }
     sendEmergencyBroadcastLocal(text, recipientGroup);
@@ -778,7 +971,15 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
         users,
         currentUser,
         isAuthenticated,
+        authMode,
+        permissions,
+        can,
+        permissionError,
+        clearPermissionError,
         login,
+        loginWithCredentials,
+        requestOtp,
+        verifyOtp,
         logout,
         switchRole,
         apiMode,

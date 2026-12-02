@@ -2,10 +2,11 @@ import { Router } from 'express';
 import { prisma } from '../config/database';
 import { mapDuty, mapPersonnel, mapAuditLog } from '../utils/mappers';
 import { recordAuditLog } from '../utils/audit';
+import { requirePermission } from '../middleware/auth.middleware';
 
 const router = Router();
 
-router.get('/', async (_req, res, next) => {
+router.get('/', requirePermission('duties:view'), async (_req, res, next) => {
   try {
     const duties = await prisma.dutyAssignment.findMany({ orderBy: { createdAt: 'desc' } });
     res.json(duties.map(mapDuty));
@@ -14,7 +15,7 @@ router.get('/', async (_req, res, next) => {
   }
 });
 
-router.post('/', async (req, res, next) => {
+router.post('/', requirePermission('duties:write'), async (req, res, next) => {
   try {
     const body = req.body;
     const id = `DUTY-2026-${Math.floor(100 + Math.random() * 900)}`;
@@ -59,10 +60,11 @@ router.post('/', async (req, res, next) => {
     }
 
     const log = await recordAuditLog({
-      user: body.actorName || 'Command Supervisor',
-      role: body.actorRole || 'District Administrator',
+      user: req.user!.name,
+      role: req.user!.role,
       action: `Duty assignment created: ${body.title} for ${body.personnelName}`,
       module: 'Duty Assignment',
+      ipDevice: req.ip || '10.24.1.10',
       status: 'SUCCESS',
     });
 
@@ -76,11 +78,12 @@ router.post('/', async (req, res, next) => {
   }
 });
 
-router.put('/:id', async (req, res, next) => {
+router.put('/:id', requirePermission('duties:write'), async (req, res, next) => {
   try {
+    const id = String(req.params.id);
     const body = req.body;
     const updated = await prisma.dutyAssignment.update({
-      where: { id: req.params.id },
+      where: { id },
       data: {
         ...(body.status ? { status: body.status } : {}),
         ...(body.instructions !== undefined ? { instructions: body.instructions } : {}),

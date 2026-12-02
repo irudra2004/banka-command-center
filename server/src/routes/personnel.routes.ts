@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { prisma } from '../config/database';
 import { mapPersonnel } from '../utils/mappers';
+import { requirePermission } from '../middleware/auth.middleware';
 
 const router = Router();
 
-router.get('/', async (_req, res, next) => {
+router.get('/', requirePermission('personnel:view'), async (_req, res, next) => {
   try {
     const list = await prisma.personnel.findMany({ orderBy: { id: 'asc' } });
     res.json(list.map(mapPersonnel));
@@ -13,9 +14,10 @@ router.get('/', async (_req, res, next) => {
   }
 });
 
-router.get('/:id', async (req, res, next) => {
+router.get('/:id', requirePermission('personnel:view'), async (req, res, next) => {
   try {
-    const officer = await prisma.personnel.findUnique({ where: { id: req.params.id } });
+    const id = String(req.params.id);
+    const officer = await prisma.personnel.findUnique({ where: { id } });
     if (!officer) return res.status(404).json({ error: 'Personnel not found' });
     res.json(mapPersonnel(officer));
   } catch (err) {
@@ -23,14 +25,15 @@ router.get('/:id', async (req, res, next) => {
   }
 });
 
-router.put('/:id/location', async (req, res, next) => {
+router.put('/:id/location', requirePermission('personnel:update_location'), async (req, res, next) => {
   try {
+    const id = String(req.params.id);
     const { lat, lng, address, batteryLevel, networkStatus, speedKmH, headingDeg } = req.body;
-    const existing = await prisma.personnel.findUnique({ where: { id: req.params.id } });
+    const existing = await prisma.personnel.findUnique({ where: { id } });
     if (!existing) return res.status(404).json({ error: 'Personnel not found' });
 
     const updated = await prisma.personnel.update({
-      where: { id: req.params.id },
+      where: { id },
       data: {
         lat: typeof lat === 'number' ? lat : existing.lat,
         lng: typeof lng === 'number' ? lng : existing.lng,
@@ -61,11 +64,12 @@ router.put('/:id/location', async (req, res, next) => {
   }
 });
 
-router.put('/:id/status', async (req, res, next) => {
+router.put('/:id/status', requirePermission('duties:write'), async (req, res, next) => {
   try {
+    const id = String(req.params.id);
     const { dutyStatus, locationStatus } = req.body;
     const updated = await prisma.personnel.update({
-      where: { id: req.params.id },
+      where: { id },
       data: {
         ...(dutyStatus ? { dutyStatus } : {}),
         ...(locationStatus ? { locationStatus } : {}),
