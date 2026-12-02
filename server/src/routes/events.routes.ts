@@ -3,6 +3,7 @@ import { prisma } from '../config/database';
 import { mapEvent, mapAuditLog } from '../utils/mappers';
 import { recordAuditLog } from '../utils/audit';
 import { requirePermission } from '../middleware/auth.middleware';
+import { emitRealtimeEvent } from '../realtime/socket';
 
 const router = Router();
 
@@ -36,6 +37,9 @@ router.post('/', requirePermission('events:write'), async (req, res, next) => {
       },
     });
 
+    const mappedEvent = mapEvent(created);
+    emitRealtimeEvent('event_created', mappedEvent);
+
     const log = await recordAuditLog({
       user: req.user!.name,
       role: req.user!.role,
@@ -45,7 +49,7 @@ router.post('/', requirePermission('events:write'), async (req, res, next) => {
       status: 'SUCCESS',
     });
 
-    res.status(201).json({ event: mapEvent(created), auditLog: mapAuditLog(log) });
+    res.status(201).json({ event: mappedEvent, auditLog: mapAuditLog(log) });
   } catch (err) {
     next(err);
   }
@@ -67,7 +71,9 @@ router.put('/:id', requirePermission('events:write'), async (req, res, next) => 
         ...(Array.isArray(body.dutyZones) ? { dutyZonesJson: JSON.stringify(body.dutyZones) } : {}),
       },
     });
-    res.json(mapEvent(updated));
+    const mappedEvent = mapEvent(updated);
+    emitRealtimeEvent('event_updated', mappedEvent);
+    res.json(mappedEvent);
   } catch (err) {
     next(err);
   }
@@ -77,6 +83,7 @@ router.delete('/:id', requirePermission('events:delete'), async (req, res, next)
   try {
     const id = String(req.params.id);
     await prisma.systemEvent.delete({ where: { id } });
+    emitRealtimeEvent('event_deleted', { id });
     await recordAuditLog({
       user: req.user!.name,
       role: req.user!.role,

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { prisma } from '../config/database';
 import { mapVideoFeed } from '../utils/mappers';
 import { requirePermission } from '../middleware/auth.middleware';
+import { emitRealtimeEvent } from '../realtime/socket';
 
 const router = Router();
 
@@ -26,7 +27,9 @@ router.put('/:id', requirePermission('settings:manage'), async (req, res, next) 
         ...(typeof fps === 'number' ? { fps } : {}),
       },
     });
-    res.json(mapVideoFeed(updated));
+    const mapped = mapVideoFeed(updated);
+    emitRealtimeEvent('video_feed_updated', mapped);
+    res.json(mapped);
   } catch (err) {
     next(err);
   }

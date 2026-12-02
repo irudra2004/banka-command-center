@@ -1,8 +1,10 @@
 import 'dotenv/config';
+import http from 'http';
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import { prisma } from './config/database';
 import { authenticate } from './middleware/auth.middleware';
+import { initSocketServer, getConnectedClientCount } from './realtime/socket';
 import bootstrapRoutes from './routes/bootstrap.routes';
 import authRoutes from './routes/auth.routes';
 import personnelRoutes from './routes/personnel.routes';
@@ -17,6 +19,7 @@ import auditLogsRoutes from './routes/auditLogs.routes';
 import demoRoutes from './routes/demo.routes';
 
 const app = express();
+const httpServer = http.createServer(app);
 const PORT = Number(process.env.PORT || 4000);
 
 const allowedOrigins = (process.env.CORS_ORIGIN || 'http://localhost:5173')
@@ -30,7 +33,7 @@ app.use(
       if (!origin || allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
         callback(null, true);
       } else {
-        callback(null, true); // Allow localhost variants in Phase 1 dev
+        callback(null, true);
       }
     },
     credentials: true,
@@ -46,6 +49,8 @@ app.get('/api/health', async (_req, res) => {
       status: 'ok',
       service: 'banka-command-center-api',
       database: 'connected',
+      realtime: 'socket.io',
+      connectedClients: getConnectedClientCount(),
       timestamp: new Date().toISOString(),
     });
   } catch (err) {
@@ -75,6 +80,8 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
   res.status(500).json({ error: err.message || 'Internal server error' });
 });
 
-app.listen(PORT, () => {
-  console.log(`Banka Command Center API listening on http://localhost:${PORT}`);
+initSocketServer(httpServer, allowedOrigins);
+
+httpServer.listen(PORT, () => {
+  console.log(`Banka Command Center API + WebSocket listening on http://localhost:${PORT}`);
 });

@@ -3,6 +3,7 @@ import { prisma } from '../config/database';
 import { mapMessage, mapAuditLog } from '../utils/mappers';
 import { recordAuditLog } from '../utils/audit';
 import { requirePermission } from '../middleware/auth.middleware';
+import { emitRealtimeEvent } from '../realtime/socket';
 
 const router = Router();
 
@@ -36,6 +37,9 @@ router.post('/', requirePermission('communication:send'), async (req, res, next)
       },
     });
 
+    const mappedMsg = mapMessage(created);
+    emitRealtimeEvent('message_created', mappedMsg);
+
     const log = await recordAuditLog({
       user: req.user!.name,
       role: req.user!.role,
@@ -45,7 +49,7 @@ router.post('/', requirePermission('communication:send'), async (req, res, next)
       status: 'SUCCESS',
     });
 
-    res.status(201).json({ message: mapMessage(created), auditLog: mapAuditLog(log) });
+    res.status(201).json({ message: mappedMsg, auditLog: mapAuditLog(log) });
   } catch (err) {
     next(err);
   }

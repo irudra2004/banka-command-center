@@ -29,6 +29,8 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, onOpenNotificat
     switchRole,
     apiMode,
     authMode,
+    realtimeStatus,
+    connectedClients,
     can,
     currentTime,
     notificationCount,
@@ -111,6 +113,22 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, onOpenNotificat
                     JWT VERIFIED
                   </span>
                 )}
+                {realtimeStatus === 'connected' ? (
+                  <span
+                    className="hidden xl:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-950 text-emerald-300 border border-emerald-800"
+                    title={`Socket.IO WebSocket live (${connectedClients} active console${connectedClients === 1 ? '' : 's'})`}
+                  >
+                    <Radio className="w-2.5 h-2.5 animate-pulse" />
+                    WS LIVE{connectedClients > 1 ? ` (${connectedClients})` : ''}
+                  </span>
+                ) : realtimeStatus === 'connecting' ? (
+                  <span
+                    className="hidden xl:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-950 text-amber-300 border border-amber-800"
+                    title="Reconnecting WebSocket stream..."
+                  >
+                    WS SYNCING
+                  </span>
+                ) : null}
               </div>
               <p className="text-[11px] text-slate-300 truncate hidden sm:block">
                 Field Duty Monitoring, Supervision & Incident Response System

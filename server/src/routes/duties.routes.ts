@@ -3,6 +3,7 @@ import { prisma } from '../config/database';
 import { mapDuty, mapPersonnel, mapAuditLog } from '../utils/mappers';
 import { recordAuditLog } from '../utils/audit';
 import { requirePermission } from '../middleware/auth.middleware';
+import { emitRealtimeEvent } from '../realtime/socket';
 
 const router = Router();
 
@@ -39,6 +40,9 @@ router.post('/', requirePermission('duties:write'), async (req, res, next) => {
       },
     });
 
+    const mappedDuty = mapDuty(created);
+    emitRealtimeEvent('duty_created', mappedDuty);
+
     let updatedPersonnel = null;
     if (body.personnelId) {
       const existingPerson = await prisma.personnel.findUnique({
@@ -56,6 +60,7 @@ router.post('/', requirePermission('duties:write'), async (req, res, next) => {
             dutyStatus: 'On Duty',
           },
         });
+        emitRealtimeEvent('location_update', mapPersonnel(updatedPersonnel));
       }
     }
 
@@ -69,7 +74,7 @@ router.post('/', requirePermission('duties:write'), async (req, res, next) => {
     });
 
     res.status(201).json({
-      duty: mapDuty(created),
+      duty: mappedDuty,
       personnel: updatedPersonnel ? mapPersonnel(updatedPersonnel) : null,
       auditLog: mapAuditLog(log),
     });
@@ -92,7 +97,9 @@ router.put('/:id', requirePermission('duties:write'), async (req, res, next) => 
           : {}),
       },
     });
-    res.json(mapDuty(updated));
+    const mappedDuty = mapDuty(updated);
+    emitRealtimeEvent('duty_updated', mappedDuty);
+    res.json(mappedDuty);
   } catch (err) {
     next(err);
   }

@@ -3,6 +3,7 @@ import { prisma } from '../config/database';
 import { mapGeofence, mapAuditLog } from '../utils/mappers';
 import { recordAuditLog } from '../utils/audit';
 import { requirePermission } from '../middleware/auth.middleware';
+import { emitRealtimeEvent } from '../realtime/socket';
 
 const router = Router();
 
@@ -43,6 +44,9 @@ router.post('/', requirePermission('geofences:write'), async (req, res, next) =>
       },
     });
 
+    const mappedZone = mapGeofence(created);
+    emitRealtimeEvent('geofence_created', mappedZone);
+
     const log = await recordAuditLog({
       user: req.user!.name,
       role: req.user!.role,
@@ -52,7 +56,7 @@ router.post('/', requirePermission('geofences:write'), async (req, res, next) =>
       status: 'SUCCESS',
     });
 
-    res.status(201).json({ geofence: mapGeofence(created), auditLog: mapAuditLog(log) });
+    res.status(201).json({ geofence: mappedZone, auditLog: mapAuditLog(log) });
   } catch (err) {
     next(err);
   }
@@ -80,7 +84,9 @@ router.put('/:id', requirePermission('geofences:write'), async (req, res, next) 
       },
     });
 
-    res.json(mapGeofence(updated));
+    const mappedZone = mapGeofence(updated);
+    emitRealtimeEvent('geofence_updated', mappedZone);
+    res.json(mappedZone);
   } catch (err) {
     next(err);
   }
@@ -90,6 +96,7 @@ router.delete('/:id', requirePermission('geofences:write'), async (req, res, nex
   try {
     const id = String(req.params.id);
     await prisma.geofenceZone.delete({ where: { id } });
+    emitRealtimeEvent('geofence_deleted', { id });
     res.json({ ok: true });
   } catch (err) {
     next(err);

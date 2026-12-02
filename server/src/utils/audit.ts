@@ -1,4 +1,6 @@
 import { prisma } from '../config/database';
+import { emitRealtimeEvent } from '../realtime/socket';
+import { mapAuditLog } from './mappers';
 
 export async function recordAuditLog(params: {
   user: string;
@@ -11,7 +13,7 @@ export async function recordAuditLog(params: {
   const id = `LOG-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 90)}`;
   const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 19);
 
-  return prisma.auditLog.create({
+  const created = await prisma.auditLog.create({
     data: {
       id,
       timestamp,
@@ -23,4 +25,7 @@ export async function recordAuditLog(params: {
       status: params.status || 'SUCCESS',
     },
   });
+
+  emitRealtimeEvent('audit_log_created', mapAuditLog(created));
+  return created;
 }

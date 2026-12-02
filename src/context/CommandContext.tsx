@@ -31,12 +31,21 @@ import {
   ApiError,
   RequestOtpResponse,
 } from '../services/api';
+import { createCommandSocket } from '../services/socket';
 import {
   Permission,
   ROLE_PERMISSIONS,
   hasPermission,
   canAccessTab,
 } from '../utils/rbac';
+
+function upsertById<T extends { id: string }>(list: T[], item: T, prepend = true): T[] {
+  const exists = list.some(entry => entry.id === item.id);
+  if (exists) {
+    return list.map(entry => (entry.id === item.id ? item : entry));
+  }
+  return prepend ? [item, ...list] : [...list, item];
+}
 
 interface CommandContextType {
   users: User[];
@@ -47,6 +56,9 @@ interface CommandContextType {
   can: (permission: Permission) => boolean;
   permissionError: string | null;
   clearPermissionError: () => void;
+
+  realtimeStatus: 'connected' | 'connecting' | 'offline';
+  connectedClients: number;
 
   login: (userId: string) => void;
   loginWithCredentials: (employeeId: string, password: string) => Promise<void>;
@@ -115,6 +127,8 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [permissions, setPermissions] = useState<Permission[]>([]);
   const [permissionError, setPermissionError] = useState<string | null>(null);
   const [apiMode, setApiMode] = useState<'connecting' | 'live' | 'fallback'>('connecting');
+  const [realtimeStatus, setRealtimeStatus] = useState<'connected' | 'connecting' | 'offline'>('offline');
+  const [connectedClients, setConnectedClients] = useState<number>(0);
   const [activeTab, setActiveTabState] = useState<string>('overview');
 
   const [personnel, setPersonnel] = useState<Personnel[]>(INITIAL_PERSONNEL);
@@ -138,7 +152,6 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [demoSimulationActive, setDemoSimulationActive] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<string>('');
 
-  // Store fallback OTP codes locally when backend is offline (GitHub Pages mode)
   const [demoOtpStore, setDemoOtpStore] = useState<Record<string, { employeeId: string; code: string }>>({});
 
   const clearPermissionError = useCallback(() => setPermissionError(null), []);
@@ -151,6 +164,7 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setCurrentUser(null);
         setPermissions([]);
         setAuthMode('demo');
+        setRealtimeStatus('offline');
         setPermissionError('Session expired or invalid. Please authenticate again.');
         return;
       }
@@ -237,6 +251,119 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, [refreshFromBackend]);
 
+  // Phase 3: Real-Time WebSocket connection (Socket.IO)
+  useEffect(() => {
+    const token = getAuthToken();
+    if (!isAuthenticated || apiMode !== 'live' || authMode !== 'jwt' || !token) {
+      setRealtimeStatus('offline');
+      setConnectedClients(0);
+      return;
+    }
+
+    setRealtimeStatus('connecting');
+    const socket = createCommandSocket(token);
+
+    socket.on('connect', () => {
+      setRealtimeStatus('connected');
+    });
+
+    socket.on('disconnect', () => {
+      setRealtimeStatus('connecting');
+    });
+
+    socket.on('connect_error', () => {
+      setRealtimeStatus('offline');
+    });
+
+    socket.on('clients_count', (data: { count: number }) => {
+      setConnectedClients(data.count);
+    });
+
+    socket.on('simulation_state', (data: { active: boolean }) => {
+      setDemoSimulationActive(Boolean(data.active));
+    });
+
+    socket.on('location_update', (updatedPerson: Personnel) => {
+      setPersonnel(prev => upsertById(prev, updatedPerson, false));
+      setSelectedPersonnel(prev => (prev?.id === updatedPerson.id ? updatedPerson : prev));
+    });
+
+    socket.on('event_created', (newEv: SystemEvent) => {
+      setEvents(prev => upsertById(prev, newEv, true));
+    });
+
+    socket.on('event_updated', (updEv: SystemEvent) => {
+      setEvents(prev => upsertById(prev, updEv, true));
+    });
+
+    socket.on('event_deleted', (data: { id: string }) => {
+      setEvents(prev => prev.filter(e => e.id !== data.id));
+    });
+
+    socket.on('duty_created', (newDuty: DutyAssignment) => {
+      setDutyAssignments(prev => upsertById(prev, newDuty, true));
+    });
+
+    socket.on('duty_updated', (updDuty: DutyAssignment) => {
+      setDutyAssignments(prev => upsertById(prev, updDuty, true));
+    });
+
+    socket.on('geofence_created', (newZone: GeofenceZone) => {
+      setGeofences(prev => upsertById(prev, newZone, false));
+    });
+
+    socket.on('geofence_updated', (updZone: GeofenceZone) => {
+      setGeofences(prev => upsertById(prev, updZone, false));
+      setSelectedGeofence(prev => (prev?.id === updZone.id ? updZone : prev));
+    });
+
+    socket.on('geofence_deleted', (data: { id: string }) => {
+      setGeofences(prev => prev.filter(z => z.id !== data.id));
+    });
+
+    socket.on('incident_created', (newInc: Incident) => {
+      setIncidents(prev => upsertById(prev, newInc, true));
+    });
+
+    socket.on('incident_updated', (updInc: Incident) => {
+      setIncidents(prev => upsertById(prev, updInc, true));
+      setSelectedIncident(prev => (prev?.id === updInc.id ? updInc : prev));
+    });
+
+    socket.on('alert_created', (newAlert: EmergencyAlert) => {
+      setEmergencyAlerts(prev => upsertById(prev, newAlert, true));
+    });
+
+    socket.on('alert_updated', (updAlert: EmergencyAlert) => {
+      setEmergencyAlerts(prev => upsertById(prev, updAlert, true));
+    });
+
+    socket.on('message_created', (newMsg: ChatMessage) => {
+      setMessages(prev => upsertById(prev, newMsg, true));
+    });
+
+    socket.on('video_feed_updated', (updFeed: VideoFeed) => {
+      setVideoFeeds(prev => upsertById(prev, updFeed, false));
+    });
+
+    socket.on('audit_log_created', (newLog: AuditLog) => {
+      setAuditLogs(prev => upsertById(prev, newLog, true));
+    });
+
+    socket.on('baseline_reset', () => {
+      setSelectedPersonnel(null);
+      setSelectedIncident(null);
+      setSelectedGeofence(null);
+      setDemoSimulationActive(false);
+      void refreshFromBackend();
+    });
+
+    return () => {
+      socket.disconnect();
+      setRealtimeStatus('offline');
+    };
+  }, [isAuthenticated, apiMode, authMode, currentUser?.id, refreshFromBackend]);
+
   // Clock in IST
   useEffect(() => {
     const updateTime = () => {
@@ -299,7 +426,6 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return;
     }
 
-    // Fallback static demo verification
     const u = users.find(usr => usr.employeeId.toUpperCase() === normalizedId);
     if (!u) {
       throw new Error('No active officer found with that Employee ID.');
@@ -383,6 +509,7 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setCurrentUser(null);
     setPermissions([]);
     setAuthMode('demo');
+    setRealtimeStatus('offline');
     setActiveTabState('overview');
     if (userToLog) {
       addAuditLog(`User logged out: ${userToLog.name}`, 'Authentication', 'SUCCESS');
@@ -405,9 +532,9 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
     addAuditLog(`Switched active view role to: ${roleUser.role}`, 'Settings', 'SUCCESS');
   };
 
-  // Demo Simulation Heartbeat
+  // Local fallback Demo Simulation Heartbeat (only runs when backend is offline)
   useEffect(() => {
-    if (!demoSimulationActive) return;
+    if (!demoSimulationActive || apiMode === 'live') return;
 
     const timer = setInterval(() => {
       setPersonnel(prev =>
@@ -439,9 +566,24 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }, 3000);
 
     return () => clearInterval(timer);
-  }, [demoSimulationActive]);
+  }, [demoSimulationActive, apiMode]);
 
   const toggleDemoSimulation = () => {
+    if (!can('demo:simulate')) {
+      setPermissionError(`Role "${currentUser?.role}" is not authorized to control telemetry simulation.`);
+      return;
+    }
+    if (apiMode === 'live' && getAuthToken()) {
+      void commandApi
+        .toggleSimulation(!demoSimulationActive)
+        .then(res => {
+          setDemoSimulationActive(res.active);
+          setAuditLogs(prev => upsertById(prev, res.auditLog, true));
+        })
+        .catch(handleApiError);
+      return;
+    }
+
     setDemoSimulationActive(prev => {
       const next = !prev;
       addAuditLog(
@@ -462,9 +604,9 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
       void commandApi
         .simulateBreach()
         .then(res => {
-          setPersonnel(prev => prev.map(p => (p.id === res.personnel.id ? res.personnel : p)));
-          setEmergencyAlerts(prev => [res.alert, ...prev]);
-          setAuditLogs(prev => [res.auditLog, ...prev]);
+          setPersonnel(prev => upsertById(prev, res.personnel, false));
+          setEmergencyAlerts(prev => upsertById(prev, res.alert, true));
+          setAuditLogs(prev => upsertById(prev, res.auditLog, true));
         })
         .catch(handleApiError);
       return;
@@ -523,9 +665,9 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
       void commandApi
         .simulateIncident()
         .then(res => {
-          setIncidents(prev => [res.incident, ...prev]);
-          setEmergencyAlerts(prev => [res.alert, ...prev]);
-          setAuditLogs(prev => [res.auditLog, ...prev]);
+          setIncidents(prev => upsertById(prev, res.incident, true));
+          setEmergencyAlerts(prev => upsertById(prev, res.alert, true));
+          setAuditLogs(prev => upsertById(prev, res.auditLog, true));
         })
         .catch(handleApiError);
       return;
@@ -623,11 +765,11 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
       void commandApi
         .createDuty(duty)
         .then(res => {
-          setDutyAssignments(prev => [res.duty, ...prev]);
+          setDutyAssignments(prev => upsertById(prev, res.duty, true));
           if (res.personnel) {
-            setPersonnel(prev => prev.map(p => (p.id === res.personnel!.id ? res.personnel! : p)));
+            setPersonnel(prev => upsertById(prev, res.personnel!, false));
           }
-          setAuditLogs(prev => [res.auditLog, ...prev]);
+          setAuditLogs(prev => upsertById(prev, res.auditLog, true));
         })
         .catch(handleApiError);
       return;
@@ -669,8 +811,8 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
       void commandApi
         .createGeofence(zone)
         .then(res => {
-          setGeofences(prev => [...prev, res.geofence]);
-          setAuditLogs(prev => [res.auditLog, ...prev]);
+          setGeofences(prev => upsertById(prev, res.geofence, false));
+          setAuditLogs(prev => upsertById(prev, res.auditLog, true));
         })
         .catch(handleApiError);
       return;
@@ -696,8 +838,8 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
       void commandApi
         .createEvent(eventData)
         .then(res => {
-          setEvents(prev => [res.event, ...prev]);
-          setAuditLogs(prev => [res.auditLog, ...prev]);
+          setEvents(prev => upsertById(prev, res.event, true));
+          setAuditLogs(prev => upsertById(prev, res.auditLog, true));
         })
         .catch(handleApiError);
       return;
@@ -728,11 +870,11 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
       void commandApi
         .reportIncident(incident)
         .then(res => {
-          setIncidents(prev => [res.incident, ...prev]);
+          setIncidents(prev => upsertById(prev, res.incident, true));
           if (res.alert) {
-            setEmergencyAlerts(prev => [res.alert!, ...prev]);
+            setEmergencyAlerts(prev => upsertById(prev, res.alert!, true));
           }
-          setAuditLogs(prev => [res.auditLog, ...prev]);
+          setAuditLogs(prev => upsertById(prev, res.auditLog, true));
         })
         .catch(handleApiError);
       return;
@@ -786,8 +928,8 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
       void commandApi
         .acknowledgeAlert(alertId)
         .then(res => {
-          setEmergencyAlerts(prev => prev.map(a => (a.id === alertId ? res.alert : a)));
-          setAuditLogs(prev => [res.auditLog, ...prev]);
+          setEmergencyAlerts(prev => upsertById(prev, res.alert, true));
+          setAuditLogs(prev => upsertById(prev, res.auditLog, true));
         })
         .catch(handleApiError);
       return;
@@ -811,8 +953,8 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
       void commandApi
         .escalateAlert(alertId)
         .then(res => {
-          setEmergencyAlerts(prev => prev.map(a => (a.id === alertId ? res.alert : a)));
-          setAuditLogs(prev => [res.auditLog, ...prev]);
+          setEmergencyAlerts(prev => upsertById(prev, res.alert, true));
+          setAuditLogs(prev => upsertById(prev, res.auditLog, true));
         })
         .catch(handleApiError);
       return;
@@ -836,8 +978,8 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
       void commandApi
         .dispatchIncidentTeam(incidentId, { teamMembers })
         .then(res => {
-          setIncidents(prev => prev.map(inc => (inc.id === incidentId ? res.incident : inc)));
-          setAuditLogs(prev => [res.auditLog, ...prev]);
+          setIncidents(prev => upsertById(prev, res.incident, true));
+          setAuditLogs(prev => upsertById(prev, res.auditLog, true));
         })
         .catch(handleApiError);
       return;
@@ -879,11 +1021,11 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
       void commandApi
         .resolveIncident(incidentId, { notes })
         .then(res => {
-          setIncidents(prev => prev.map(inc => (inc.id === incidentId ? res.incident : inc)));
+          setIncidents(prev => upsertById(prev, res.incident, true));
           setEmergencyAlerts(prev =>
             prev.map(a => (a.incidentId === incidentId ? { ...a, status: 'Resolved' } : a))
           );
-          setAuditLogs(prev => [res.auditLog, ...prev]);
+          setAuditLogs(prev => upsertById(prev, res.auditLog, true));
         })
         .catch(handleApiError);
       return;
@@ -935,8 +1077,8 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
           isUrgent: true,
         })
         .then(res => {
-          setMessages(prev => [res.message, ...prev]);
-          setAuditLogs(prev => [res.auditLog, ...prev]);
+          setMessages(prev => upsertById(prev, res.message, true));
+          setAuditLogs(prev => upsertById(prev, res.auditLog, true));
         })
         .catch(handleApiError);
       return;
@@ -976,6 +1118,8 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
         can,
         permissionError,
         clearPermissionError,
+        realtimeStatus,
+        connectedClients,
         login,
         loginWithCredentials,
         requestOtp,

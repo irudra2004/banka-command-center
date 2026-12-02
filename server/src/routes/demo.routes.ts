@@ -4,11 +4,40 @@ import { resetDatabaseToBaseline } from '../utils/seedData';
 import { mapPersonnel, mapAlert, mapIncident, mapAuditLog } from '../utils/mappers';
 import { recordAuditLog } from '../utils/audit';
 import { requirePermission } from '../middleware/auth.middleware';
+import {
+  emitRealtimeEvent,
+  isSimulationActive,
+  setServerSimulationActive,
+} from '../realtime/socket';
 
 const router = Router();
 
+router.post('/simulation/toggle', requirePermission('demo:simulate'), async (req, res, next) => {
+  try {
+    const { active } = req.body as { active?: boolean };
+    const nextState = typeof active === 'boolean' ? active : !isSimulationActive();
+    setServerSimulationActive(nextState);
+
+    const log = await recordAuditLog({
+      user: req.user!.name,
+      role: req.user!.role,
+      action: nextState
+        ? 'Real-Time Server GPS Telemetry Simulation Started'
+        : 'Real-Time Server GPS Telemetry Simulation Paused',
+      module: 'Live Tracking',
+      ipDevice: req.ip || '10.24.1.10',
+      status: 'SUCCESS',
+    });
+
+    res.json({ active: nextState, auditLog: mapAuditLog(log) });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/reset', requirePermission('demo:simulate'), async (req, res, next) => {
   try {
+    setServerSimulationActive(false);
     await resetDatabaseToBaseline();
     const log = await recordAuditLog({
       user: req.user!.name,
@@ -18,6 +47,7 @@ router.post('/reset', requirePermission('demo:simulate'), async (req, res, next)
       ipDevice: req.ip || '10.24.1.10',
       status: 'SUCCESS',
     });
+    emitRealtimeEvent('baseline_reset', { resetBy: req.user!.name });
     res.json({ ok: true, auditLog: mapAuditLog(log) });
   } catch (err) {
     next(err);
@@ -58,6 +88,12 @@ router.post('/simulate-breach', requirePermission('demo:simulate'), async (req, 
       },
     });
 
+    const mappedPersonnel = mapPersonnel(updatedPersonnel);
+    const mappedAlert = mapAlert(alert);
+
+    emitRealtimeEvent('location_update', mappedPersonnel);
+    emitRealtimeEvent('alert_created', mappedAlert);
+
     const log = await recordAuditLog({
       user: req.user!.name,
       role: req.user!.role,
@@ -68,8 +104,8 @@ router.post('/simulate-breach', requirePermission('demo:simulate'), async (req, 
     });
 
     res.json({
-      personnel: mapPersonnel(updatedPersonnel),
-      alert: mapAlert(alert),
+      personnel: mappedPersonnel,
+      alert: mappedAlert,
       auditLog: mapAuditLog(log),
     });
   } catch (err) {
@@ -125,6 +161,12 @@ router.post('/simulate-incident', requirePermission('demo:simulate'), async (req
       },
     });
 
+    const mappedIncident = mapIncident(incident);
+    const mappedAlert = mapAlert(alert);
+
+    emitRealtimeEvent('incident_created', mappedIncident);
+    emitRealtimeEvent('alert_created', mappedAlert);
+
     const log = await recordAuditLog({
       user: req.user!.name,
       role: req.user!.role,
@@ -135,8 +177,8 @@ router.post('/simulate-incident', requirePermission('demo:simulate'), async (req
     });
 
     res.json({
-      incident: mapIncident(incident),
-      alert: mapAlert(alert),
+      incident: mappedIncident,
+      alert: mappedAlert,
       auditLog: mapAuditLog(log),
     });
   } catch (err) {

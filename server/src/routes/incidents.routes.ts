@@ -3,6 +3,7 @@ import { prisma } from '../config/database';
 import { mapIncident, mapAlert, mapAuditLog } from '../utils/mappers';
 import { recordAuditLog } from '../utils/audit';
 import { requirePermission } from '../middleware/auth.middleware';
+import { emitRealtimeEvent } from '../realtime/socket';
 
 const router = Router();
 
@@ -56,10 +57,13 @@ router.post('/', requirePermission('incidents:create'), async (req, res, next) =
       },
     });
 
-    let createdAlert = null;
+    const mappedIncident = mapIncident(created);
+    emitRealtimeEvent('incident_created', mappedIncident);
+
+    let mappedAlert = null;
     if (body.severity === 'High' || body.severity === 'Critical') {
       const alertId = `ALERT-${Date.now().toString().slice(-4)}`;
-      createdAlert = await prisma.emergencyAlert.create({
+      const createdAlert = await prisma.emergencyAlert.create({
         data: {
           id: alertId,
           title: `${String(body.severity).toUpperCase()} ALERT: ${body.title}`,
@@ -75,6 +79,8 @@ router.post('/', requirePermission('incidents:create'), async (req, res, next) =
           details: body.description || '',
         },
       });
+      mappedAlert = mapAlert(createdAlert);
+      emitRealtimeEvent('alert_created', mappedAlert);
     }
 
     const log = await recordAuditLog({
@@ -87,8 +93,8 @@ router.post('/', requirePermission('incidents:create'), async (req, res, next) =
     });
 
     res.status(201).json({
-      incident: mapIncident(created),
-      alert: createdAlert ? mapAlert(createdAlert) : null,
+      incident: mappedIncident,
+      alert: mappedAlert,
       auditLog: mapAuditLog(log),
     });
   } catch (err) {
@@ -124,6 +130,9 @@ router.put('/:id/dispatch', requirePermission('incidents:manage'), async (req, r
       },
     });
 
+    const mappedIncident = mapIncident(updated);
+    emitRealtimeEvent('incident_updated', mappedIncident);
+
     const log = await recordAuditLog({
       user: req.user!.name,
       role: req.user!.role,
@@ -133,7 +142,7 @@ router.put('/:id/dispatch', requirePermission('incidents:manage'), async (req, r
       status: 'SUCCESS',
     });
 
-    res.json({ incident: mapIncident(updated), auditLog: mapAuditLog(log) });
+    res.json({ incident: mappedIncident, auditLog: mapAuditLog(log) });
   } catch (err) {
     next(err);
   }
@@ -165,10 +174,21 @@ router.put('/:id/resolve', requirePermission('incidents:manage'), async (req, re
       },
     });
 
+    const affectedAlerts = await prisma.emergencyAlert.findMany({
+      where: { incidentId: id },
+    });
+
     await prisma.emergencyAlert.updateMany({
       where: { incidentId: id },
       data: { status: 'Resolved' },
     });
+
+    for (const a of affectedAlerts) {
+      emitRealtimeEvent('alert_updated', mapAlert({ ...a, status: 'Resolved' }));
+    }
+
+    const mappedIncident = mapIncident(updated);
+    emitRealtimeEvent('incident_updated', mappedIncident);
 
     const log = await recordAuditLog({
       user: req.user!.name,
@@ -179,7 +199,7 @@ router.put('/:id/resolve', requirePermission('incidents:manage'), async (req, re
       status: 'SUCCESS',
     });
 
-    res.json({ incident: mapIncident(updated), auditLog: mapAuditLog(log) });
+    res.json({ incident: mappedIncident, auditLog: mapAuditLog(log) });
   } catch (err) {
     next(err);
   }

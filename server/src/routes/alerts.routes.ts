@@ -3,6 +3,7 @@ import { prisma } from '../config/database';
 import { mapAlert, mapAuditLog } from '../utils/mappers';
 import { recordAuditLog } from '../utils/audit';
 import { requirePermission } from '../middleware/auth.middleware';
+import { emitRealtimeEvent } from '../realtime/socket';
 
 const router = Router();
 
@@ -23,6 +24,9 @@ router.put('/:id/acknowledge', requirePermission('alerts:acknowledge'), async (r
       data: { status: 'Acknowledged' },
     });
 
+    const mappedAlert = mapAlert(updated);
+    emitRealtimeEvent('alert_updated', mappedAlert);
+
     const log = await recordAuditLog({
       user: req.user!.name,
       role: req.user!.role,
@@ -32,7 +36,7 @@ router.put('/:id/acknowledge', requirePermission('alerts:acknowledge'), async (r
       status: 'SUCCESS',
     });
 
-    res.json({ alert: mapAlert(updated), auditLog: mapAuditLog(log) });
+    res.json({ alert: mappedAlert, auditLog: mapAuditLog(log) });
   } catch (err) {
     next(err);
   }
@@ -46,6 +50,9 @@ router.put('/:id/escalate', requirePermission('alerts:escalate'), async (req, re
       data: { severity: 'Critical' },
     });
 
+    const mappedAlert = mapAlert(updated);
+    emitRealtimeEvent('alert_updated', mappedAlert);
+
     const log = await recordAuditLog({
       user: req.user!.name,
       role: req.user!.role,
@@ -55,7 +62,7 @@ router.put('/:id/escalate', requirePermission('alerts:escalate'), async (req, re
       status: 'WARNING',
     });
 
-    res.json({ alert: mapAlert(updated), auditLog: mapAuditLog(log) });
+    res.json({ alert: mappedAlert, auditLog: mapAuditLog(log) });
   } catch (err) {
     next(err);
   }

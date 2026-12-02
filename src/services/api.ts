@@ -15,6 +15,8 @@ import { Permission } from '../utils/rbac';
 export const API_BASE_URL =
   import.meta.env.VITE_API_URL?.replace(/\/$/, '') || 'http://localhost:4000/api';
 
+export const SOCKET_BASE_URL = API_BASE_URL.replace(/\/api$/, '');
+
 const TOKEN_STORAGE_KEY = 'banka_auth_token';
 
 export function getAuthToken(): string | null {
@@ -256,6 +258,12 @@ export const commandApi = {
     apiRequest<{ message: ChatMessage; auditLog: AuditLog }>('/messages', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  toggleSimulation: (active?: boolean) =>
+    apiRequest<{ active: boolean; auditLog: AuditLog }>('/demo/simulation/toggle', {
+      method: 'POST',
+      body: JSON.stringify({ active }),
     }),
 
   simulateBreach: () =>
