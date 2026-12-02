@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { Shield, Lock, User as UserIcon, KeyRound, AlertCircle, ArrowLeft, CheckCircle2 } from 'lucide-react';
 import { GovernmentEmblem } from './common/GovernmentEmblem';
-import { INITIAL_USERS } from '../data/mockData';
 import { useCommand } from '../context/CommandContext';
 
 interface LoginPageProps {
@@ -10,9 +9,9 @@ interface LoginPageProps {
 }
 
 export const LoginPage: React.FC<LoginPageProps> = ({ onBackToLanding, onSuccess }) => {
-  const { login } = useCommand();
-  const [selectedUserId, setSelectedUserId] = useState<string>(INITIAL_USERS[0].id);
-  const [username, setUsername] = useState<string>(INITIAL_USERS[0].employeeId);
+  const { users, login } = useCommand();
+  const [selectedUserId, setSelectedUserId] = useState<string>(users[0]?.id || 'USR-001');
+  const [username, setUsername] = useState<string>(users[0]?.employeeId || 'ADM-BNK-001');
   const [password, setPassword] = useState<string>('••••••••••••');
   const [rememberMe, setRememberMe] = useState<boolean>(true);
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -20,7 +19,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onBackToLanding, onSuccess
 
   const handleUserSelect = (userId: string) => {
     setSelectedUserId(userId);
-    const u = INITIAL_USERS.find(user => user.id === userId);
+    const u = users.find(user => user.id === userId);
     if (u) {
       setUsername(u.employeeId);
     }
@@ -97,7 +96,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onBackToLanding, onSuccess
               <span className="text-blue-400 text-[10px]">1-Click Login</span>
             </label>
             <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
-              {INITIAL_USERS.map(usr => (
+              {users.map(usr => (
                 <button
                   key={usr.id}
                   type="button"

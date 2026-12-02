@@ -15,7 +15,6 @@ import {
 } from 'lucide-react';
 import { GovernmentEmblem } from './common/GovernmentEmblem';
 import { useCommand } from '../context/CommandContext';
-import { INITIAL_USERS } from '../data/mockData';
 
 interface HeaderProps {
   onToggleSidebar: () => void;
@@ -24,9 +23,11 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, onOpenNotifications }) => {
   const {
+    users,
     currentUser,
     logout,
     switchRole,
+    apiMode,
     currentTime,
     notificationCount,
     demoSimulationActive,
@@ -84,6 +85,21 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, onOpenNotificat
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                   LIVE COMMAND
                 </span>
+                {apiMode === 'live' ? (
+                  <span
+                    className="hidden lg:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-950 text-blue-300 border border-blue-800"
+                    title="Connected to Backend REST API & Database"
+                  >
+                    DB CONNECTED
+                  </span>
+                ) : apiMode === 'fallback' ? (
+                  <span
+                    className="hidden lg:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-950 text-amber-300 border border-amber-800"
+                    title="Backend API offline — running in local demo fallback mode"
+                  >
+                    DEMO DATA
+                  </span>
+                ) : null}
               </div>
               <p className="text-[11px] text-slate-300 truncate hidden sm:block">
                 Field Duty Monitoring, Supervision & Incident Response System
@@ -214,7 +230,7 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, onOpenNotificat
                   Switch Active Role (RBAC Demo)
                 </div>
 
-                {INITIAL_USERS.map(u => (
+                {users.map(u => (
                   <button
                     key={u.id}
                     onClick={() => {

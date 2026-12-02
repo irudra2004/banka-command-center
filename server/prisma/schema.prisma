@@ -1,0 +1,233 @@
+// Prisma Schema for Banka Command Center
+// Locally uses SQLite (zero-config). To switch to PostgreSQL / Supabase / NIC MeghRaj in production:
+// 1. Change provider = "sqlite" to provider = "postgresql"
+// 2. Update DATABASE_URL in .env to your PostgreSQL connection string
+// 3. Run: npx prisma db push && npm run db:seed
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id          String   @id
+  name        String
+  email       String   @unique
+  employeeId  String   @unique
+  role        String
+  designation String
+  department  String
+  badgeNumber String
+  avatar      String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("users")
+}
+
+model Personnel {
+  id                       String   @id
+  name                     String
+  employeeId               String   @unique
+  designation              String
+  department               String
+  phone                    String
+  avatar                   String
+  dutyStatus               String
+  locationStatus           String
+  assignedZoneId           String
+  assignedZoneName         String
+  assignedDutyId           String
+  assignedDutyTitle        String
+  lat                      Float
+  lng                      Float
+  address                  String
+  distanceFromAssignedZone Int      @default(0)
+  batteryLevel             Int      @default(100)
+  networkStatus            String   @default("4G")
+  lastUpdate               String   @default("Just now")
+  assignedEvent            String
+  currentIncidentId        String?
+  bodyCamActive            Boolean  @default(false)
+  speedKmH                 Float    @default(0)
+  headingDeg               Int      @default(0)
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+
+  gpsLogs GpsLog[]
+
+  @@map("personnel")
+}
+
+model GeofenceZone {
+  id                     String   @id
+  name                   String
+  type                   String   @default("polygon")
+  coordinatesJson        String
+  centerLat              Float
+  centerLng              Float
+  radiusMeters           Int?
+  color                  String
+  status                 String   @default("Active")
+  assignedPersonnelCount Int      @default(0)
+  toleranceBufferMeters  Int      @default(100)
+  activeEvent            String
+  riskLevel              String   @default("Normal")
+  description            String
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  @@map("geofence_zones")
+}
+
+model DutyAssignment {
+  id              String   @id
+  title           String
+  eventName       String
+  personnelId     String
+  personnelName   String
+  designation     String
+  zoneId          String
+  zoneName        String
+  startTime       String
+  endTime         String
+  date            String
+  status          String   @default("Active")
+  instructions    String
+  checkpointsJson String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("duty_assignments")
+}
+
+model Incident {
+  id                  String   @id
+  title               String
+  category            String
+  severity            String
+  status              String   @default("Reported")
+  lat                 Float
+  lng                 Float
+  address             String
+  zoneId              String?
+  zoneName            String?
+  reportedBy          String
+  reportedTime        String
+  assignedOfficerId   String?
+  assignedOfficerName String?
+  responseTeamJson    String
+  description         String
+  timelineJson        String
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@map("incidents")
+}
+
+model EmergencyAlert {
+  id               String   @id
+  title            String
+  type             String
+  severity         String
+  location         String
+  lat              Float
+  lng              Float
+  time             String
+  reportingOfficer String
+  personnelId      String?
+  incidentId       String?
+  status           String   @default("Unacknowledged")
+  details          String
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@map("emergency_alerts")
+}
+
+model VideoFeed {
+  id          String   @id
+  name        String
+  location    String
+  status      String
+  type        String
+  officerId   String?
+  incidentId  String?
+  bitrate     String
+  resolution  String
+  fps         Int      @default(30)
+  battery     Int?
+  lat         Float
+  lng         Float
+  streamColor String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("video_feeds")
+}
+
+model SystemEvent {
+  id                     String   @id
+  name                   String
+  date                   String
+  location               String
+  expectedCrowd          String
+  deployedPersonnelCount Int      @default(0)
+  activeIncidentsCount   Int      @default(0)
+  status                 String   @default("Planning")
+  dutyZonesJson          String
+  securityLevel          String   @default("Heightened")
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  @@map("events")
+}
+
+model AuditLog {
+  id        String   @id
+  timestamp String
+  user      String
+  role      String
+  action    String
+  module    String
+  ipDevice  String
+  status    String   @default("SUCCESS")
+  createdAt DateTime @default(now())
+
+  @@map("audit_logs")
+}
+
+model ChatMessage {
+  id             String   @id
+  senderId       String
+  senderName     String
+  senderRole     String
+  recipientGroup String
+  text           String
+  timestamp      String
+  isUrgent       Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  @@map("messages")
+}
+
+model GpsLog {
+  id            Int       @id @default(autoincrement())
+  personnelId   String
+  lat           Float
+  lng           Float
+  speedKmH      Float     @default(0)
+  headingDeg    Int       @default(0)
+  batteryLevel  Int       @default(100)
+  networkStatus String    @default("4G")
+  recordedAt    DateTime  @default(now())
+
+  personnel Personnel @relation(fields: [personnelId], references: [id], onDelete: Cascade)
+
+  @@index([personnelId, recordedAt])
+  @@map("gps_logs")
+}

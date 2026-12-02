@@ -23,13 +23,18 @@ import {
   INITIAL_AUDIT_LOGS,
   INITIAL_MESSAGES
 } from '../data/mockData';
+import { commandApi } from '../services/api';
 
 interface CommandContextType {
+  users: User[];
   currentUser: User | null;
   isAuthenticated: boolean;
   login: (userId: string) => void;
   logout: () => void;
   switchRole: (roleUser: User) => void;
+
+  apiMode: 'connecting' | 'live' | 'fallback';
+  refreshFromBackend: () => Promise<void>;
 
   activeTab: string;
   setActiveTab: (tab: string) => void;
@@ -81,8 +86,10 @@ interface CommandContextType {
 const CommandContext = createContext<CommandContextType | undefined>(undefined);
 
 export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [users, setUsers] = useState<User[]>(INITIAL_USERS);
   const [currentUser, setCurrentUser] = useState<User | null>(INITIAL_USERS[0]);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(true);
+  const [apiMode, setApiMode] = useState<'connecting' | 'live' | 'fallback'>('connecting');
   const [activeTab, setActiveTab] = useState<string>('overview');
 
   const [personnel, setPersonnel] = useState<Personnel[]>(INITIAL_PERSONNEL);
@@ -106,6 +113,35 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [demoSimulationActive, setDemoSimulationActive] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<string>('');
 
+  const refreshFromBackend = useCallback(async () => {
+    try {
+      const payload = await commandApi.bootstrap();
+      setUsers(payload.users);
+      setCurrentUser(prev => {
+        if (!prev) return payload.users[0] || null;
+        return payload.users.find(u => u.id === prev.id) || payload.users[0] || null;
+      });
+      setPersonnel(payload.personnel);
+      setGeofences(payload.geofences);
+      setDutyAssignments(payload.dutyAssignments);
+      setIncidents(payload.incidents);
+      setEmergencyAlerts(payload.emergencyAlerts);
+      setVideoFeeds(payload.videoFeeds);
+      setEvents(payload.events);
+      setAuditLogs(payload.auditLogs);
+      setMessages(payload.messages);
+      setApiMode('live');
+    } catch {
+      // Backend not reachable (e.g. static GitHub Pages deploy without hosted API) -> keep fallback mock dataset
+      setApiMode('fallback');
+    }
+  }, []);
+
+  // Load initial database state on mount
+  useEffect(() => {
+    void refreshFromBackend();
+  }, [refreshFromBackend]);
+
   // Clock in IST
   useEffect(() => {
     const updateTime = () => {
@@ -128,38 +164,70 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return () => clearInterval(interval);
   }, []);
 
+  const addAuditLog = useCallback(
+    (action: string, module: AuditLog['module'], status: AuditLog['status'] = 'SUCCESS') => {
+      const newLog: AuditLog = {
+        id: `LOG-${Date.now().toString().slice(-4)}`,
+        timestamp: new Date().toISOString().replace('T', ' ').slice(0, 19),
+        user: currentUser ? currentUser.name : 'System Automated Daemon',
+        role: currentUser ? currentUser.role : 'System',
+        action,
+        module,
+        ipDevice: '10.24.1.10 (Banka NIC Intranet)',
+        status,
+      };
+      setAuditLogs(prev => [newLog, ...prev]);
+    },
+    [currentUser]
+  );
+
   const login = (userId: string) => {
-    const u = INITIAL_USERS.find(usr => usr.id === userId) || INITIAL_USERS[0];
+    const u = users.find(usr => usr.id === userId) || users[0];
     setCurrentUser(u);
     setIsAuthenticated(true);
-    addAuditLog(`User logged in: ${u.name} (${u.role})`, 'Authentication', 'SUCCESS');
+
+    if (apiMode === 'live') {
+      void commandApi
+        .login({ userId: u.id })
+        .then(res => {
+          setCurrentUser(res.user);
+          setAuditLogs(prev => [res.auditLog, ...prev]);
+        })
+        .catch(() => addAuditLog(`User logged in: ${u.name} (${u.role})`, 'Authentication', 'SUCCESS'));
+    } else {
+      addAuditLog(`User logged in: ${u.name} (${u.role})`, 'Authentication', 'SUCCESS');
+    }
   };
 
   const logout = () => {
-    if (currentUser) {
-      addAuditLog(`User logged out: ${currentUser.name}`, 'Authentication', 'SUCCESS');
-    }
+    const userToLog = currentUser;
     setIsAuthenticated(false);
+    if (userToLog && apiMode === 'live') {
+      void commandApi
+        .logout({ userName: userToLog.name, userRole: userToLog.role })
+        .then(res => {
+          if (res.auditLog) setAuditLogs(prev => [res.auditLog!, ...prev]);
+        })
+        .catch(() => addAuditLog(`User logged out: ${userToLog.name}`, 'Authentication', 'SUCCESS'));
+    } else if (userToLog) {
+      addAuditLog(`User logged out: ${userToLog.name}`, 'Authentication', 'SUCCESS');
+    }
   };
 
   const switchRole = (roleUser: User) => {
     setCurrentUser(roleUser);
-    addAuditLog(`Switched active view role to: ${roleUser.role}`, 'Settings', 'SUCCESS');
+    if (apiMode === 'live') {
+      void commandApi
+        .switchRole(roleUser.id)
+        .then(res => {
+          setCurrentUser(res.user);
+          setAuditLogs(prev => [res.auditLog, ...prev]);
+        })
+        .catch(() => addAuditLog(`Switched active view role to: ${roleUser.role}`, 'Settings', 'SUCCESS'));
+    } else {
+      addAuditLog(`Switched active view role to: ${roleUser.role}`, 'Settings', 'SUCCESS');
+    }
   };
-
-  const addAuditLog = useCallback((action: string, module: AuditLog['module'], status: AuditLog['status'] = 'SUCCESS') => {
-    const newLog: AuditLog = {
-      id: `LOG-${Date.now().toString().slice(-4)}`,
-      timestamp: new Date().toISOString().replace('T', ' ').slice(0, 19),
-      user: currentUser ? currentUser.name : 'System Automated Daemon',
-      role: currentUser ? currentUser.role : 'System',
-      action,
-      module,
-      ipDevice: '10.24.1.10 (Banka NIC Intranet)',
-      status,
-    };
-    setAuditLogs(prev => [newLog, ...prev]);
-  }, [currentUser]);
 
   // Demo Simulation Heartbeat
   useEffect(() => {
@@ -169,15 +237,15 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setPersonnel(prev =>
         prev.map(p => {
           if (p.dutyStatus === 'Offline') return p;
-          // Add small jitter to latitude and longitude
           const dLat = (Math.random() - 0.48) * 0.0006;
           const dLng = (Math.random() - 0.48) * 0.0006;
           const newLat = p.currentLocation.lat + dLat;
           const newLng = p.currentLocation.lng + dLng;
-
-          // Battery fluctuation
           const batteryDrain = Math.random() > 0.85 ? Math.max(5, p.batteryLevel - 1) : p.batteryLevel;
-          const newSpeed = p.dutyStatus === 'Moving' ? +(Math.random() * 8 + 3).toFixed(1) : +(Math.random() * 2).toFixed(1);
+          const newSpeed =
+            p.dutyStatus === 'Moving'
+              ? +(Math.random() * 8 + 3).toFixed(1)
+              : +(Math.random() * 2).toFixed(1);
 
           return {
             ...p,
@@ -210,7 +278,21 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const triggerSimulatedBreach = () => {
-    // Force Officer OFF-1042 or random officer out of zone
+    if (apiMode === 'live') {
+      void commandApi
+        .simulateBreach()
+        .then(res => {
+          setPersonnel(prev => prev.map(p => (p.id === res.personnel.id ? res.personnel : p)));
+          setEmergencyAlerts(prev => [res.alert, ...prev]);
+          setAuditLogs(prev => [res.auditLog, ...prev]);
+        })
+        .catch(() => triggerSimulatedBreachLocal());
+      return;
+    }
+    triggerSimulatedBreachLocal();
+  };
+
+  const triggerSimulatedBreachLocal = () => {
     const targetId = 'OFF-1042';
     setPersonnel(prev =>
       prev.map(p => {
@@ -244,7 +326,8 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
       reportingOfficer: 'Automated Geofence Radar',
       personnelId: targetId,
       status: 'Unacknowledged',
-      details: 'Officer Insp. Rajesh Kumar Singh has exceeded the 100m geofence tolerance buffer by 480 meters. Supervisor action required.',
+      details:
+        'Officer Insp. Rajesh Kumar Singh has exceeded the 100m geofence tolerance buffer by 480 meters. Supervisor action required.',
     };
 
     setEmergencyAlerts(prev => [newAlert, ...prev]);
@@ -252,6 +335,21 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const triggerSimulatedIncident = () => {
+    if (apiMode === 'live') {
+      void commandApi
+        .simulateIncident()
+        .then(res => {
+          setIncidents(prev => [res.incident, ...prev]);
+          setEmergencyAlerts(prev => [res.alert, ...prev]);
+          setAuditLogs(prev => [res.auditLog, ...prev]);
+        })
+        .catch(() => triggerSimulatedIncidentLocal());
+      return;
+    }
+    triggerSimulatedIncidentLocal();
+  };
+
+  const triggerSimulatedIncidentLocal = () => {
     const newInc: Incident = {
       id: `INC-2026-${Math.floor(100 + Math.random() * 900)}`,
       title: 'Water Cordon Overcrowding at Papaharini Sarovar',
@@ -268,10 +366,16 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
       reportedBy: 'SI Manoj Pandey (OFF-1055)',
       reportedTime: 'Just now',
       responseTeam: ['SDRF Rescue Squad-1', 'Bousi Police Post'],
-      description: 'Devotee surge along wooden barriers at sacred water bank. Reinforcement needed to control single-file bathing.',
+      description:
+        'Devotee surge along wooden barriers at sacred water bank. Reinforcement needed to control single-file bathing.',
       timeline: [
-        { id: `TL-${Date.now()}`, time: 'Just now', action: 'Emergency reported via Mobile Telemetry', actor: 'SI Manoj Pandey' }
-      ]
+        {
+          id: `TL-${Date.now()}`,
+          time: 'Just now',
+          action: 'Emergency reported via Mobile Telemetry',
+          actor: 'SI Manoj Pandey',
+        },
+      ],
     };
 
     const newAlert: EmergencyAlert = {
@@ -295,6 +399,18 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const resetDemoData = () => {
+    if (apiMode === 'live') {
+      void commandApi
+        .resetBaseline()
+        .then(() => refreshFromBackend())
+        .catch(() => resetDemoDataLocal());
+      return;
+    }
+    resetDemoDataLocal();
+  };
+
+  const resetDemoDataLocal = () => {
+    setUsers(INITIAL_USERS);
     setPersonnel(INITIAL_PERSONNEL);
     setGeofences(INITIAL_GEOFENCES);
     setDutyAssignments(INITIAL_DUTIES);
@@ -311,11 +427,31 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const addDutyAssignment = (duty: Omit<DutyAssignment, 'id'>) => {
+    if (apiMode === 'live') {
+      void commandApi
+        .createDuty({
+          ...duty,
+          actorName: currentUser?.name,
+          actorRole: currentUser?.role,
+        })
+        .then(res => {
+          setDutyAssignments(prev => [res.duty, ...prev]);
+          if (res.personnel) {
+            setPersonnel(prev => prev.map(p => (p.id === res.personnel!.id ? res.personnel! : p)));
+          }
+          setAuditLogs(prev => [res.auditLog, ...prev]);
+        })
+        .catch(() => addDutyAssignmentLocal(duty));
+      return;
+    }
+    addDutyAssignmentLocal(duty);
+  };
+
+  const addDutyAssignmentLocal = (duty: Omit<DutyAssignment, 'id'>) => {
     const newId = `DUTY-2026-${Math.floor(100 + Math.random() * 900)}`;
     const newDuty: DutyAssignment = { ...duty, id: newId };
     setDutyAssignments(prev => [newDuty, ...prev]);
 
-    // Update assigned personnel
     setPersonnel(prev =>
       prev.map(p => {
         if (p.id === duty.personnelId) {
@@ -337,6 +473,24 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const addGeofence = (zone: Omit<GeofenceZone, 'id'>) => {
+    if (apiMode === 'live') {
+      void commandApi
+        .createGeofence({
+          ...zone,
+          actorName: currentUser?.name,
+          actorRole: currentUser?.role,
+        })
+        .then(res => {
+          setGeofences(prev => [...prev, res.geofence]);
+          setAuditLogs(prev => [res.auditLog, ...prev]);
+        })
+        .catch(() => addGeofenceLocal(zone));
+      return;
+    }
+    addGeofenceLocal(zone);
+  };
+
+  const addGeofenceLocal = (zone: Omit<GeofenceZone, 'id'>) => {
     const newId = `ZONE-0${geofences.length + 1}`;
     const newZone: GeofenceZone = { ...zone, id: newId };
     setGeofences(prev => [...prev, newZone]);
@@ -344,6 +498,26 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const addEvent = (eventData: Omit<SystemEvent, 'id' | 'deployedPersonnelCount' | 'activeIncidentsCount'>) => {
+    if (apiMode === 'live') {
+      void commandApi
+        .createEvent({
+          ...eventData,
+          actorName: currentUser?.name,
+          actorRole: currentUser?.role,
+        })
+        .then(res => {
+          setEvents(prev => [res.event, ...prev]);
+          setAuditLogs(prev => [res.auditLog, ...prev]);
+        })
+        .catch(() => addEventLocal(eventData));
+      return;
+    }
+    addEventLocal(eventData);
+  };
+
+  const addEventLocal = (
+    eventData: Omit<SystemEvent, 'id' | 'deployedPersonnelCount' | 'activeIncidentsCount'>
+  ) => {
     const newId = `EVT-0${events.length + 1}`;
     const newEvent: SystemEvent = {
       ...eventData,
@@ -356,22 +530,42 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const reportIncident = (incident: Omit<Incident, 'id' | 'timeline'>) => {
+    if (apiMode === 'live') {
+      void commandApi
+        .reportIncident({
+          ...incident,
+          actorName: currentUser?.name,
+          actorRole: currentUser?.role,
+        })
+        .then(res => {
+          setIncidents(prev => [res.incident, ...prev]);
+          if (res.alert) {
+            setEmergencyAlerts(prev => [res.alert!, ...prev]);
+          }
+          setAuditLogs(prev => [res.auditLog, ...prev]);
+        })
+        .catch(() => reportIncidentLocal(incident));
+      return;
+    }
+    reportIncidentLocal(incident);
+  };
+
+  const reportIncidentLocal = (incident: Omit<Incident, 'id' | 'timeline'>) => {
     const newId = `INC-2026-${Math.floor(100 + Math.random() * 900)}`;
     const newIncident: Incident = {
       ...incident,
       id: newId,
       timeline: [
         {
-          id: `TL-1`,
+          id: 'TL-1',
           time: 'Just now',
           action: 'Incident registered in Command Control System',
           actor: currentUser ? currentUser.name : incident.reportedBy,
-        }
+        },
       ],
     };
     setIncidents(prev => [newIncident, ...prev]);
 
-    // Generate emergency alert if High or Critical
     if (incident.severity === 'High' || incident.severity === 'Critical') {
       const alert: EmergencyAlert = {
         id: `ALERT-${Date.now().toString().slice(-3)}`,
@@ -394,6 +588,23 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const acknowledgeAlert = (alertId: string) => {
+    if (apiMode === 'live') {
+      void commandApi
+        .acknowledgeAlert(alertId, {
+          actorName: currentUser?.name,
+          actorRole: currentUser?.role,
+        })
+        .then(res => {
+          setEmergencyAlerts(prev => prev.map(a => (a.id === alertId ? res.alert : a)));
+          setAuditLogs(prev => [res.auditLog, ...prev]);
+        })
+        .catch(() => acknowledgeAlertLocal(alertId));
+      return;
+    }
+    acknowledgeAlertLocal(alertId);
+  };
+
+  const acknowledgeAlertLocal = (alertId: string) => {
     setEmergencyAlerts(prev =>
       prev.map(a => (a.id === alertId ? { ...a, status: 'Acknowledged' } : a))
     );
@@ -401,6 +612,23 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const escalateAlert = (alertId: string) => {
+    if (apiMode === 'live') {
+      void commandApi
+        .escalateAlert(alertId, {
+          actorName: currentUser?.name,
+          actorRole: currentUser?.role,
+        })
+        .then(res => {
+          setEmergencyAlerts(prev => prev.map(a => (a.id === alertId ? res.alert : a)));
+          setAuditLogs(prev => [res.auditLog, ...prev]);
+        })
+        .catch(() => escalateAlertLocal(alertId));
+      return;
+    }
+    escalateAlertLocal(alertId);
+  };
+
+  const escalateAlertLocal = (alertId: string) => {
     setEmergencyAlerts(prev =>
       prev.map(a => (a.id === alertId ? { ...a, severity: 'Critical' } : a))
     );
@@ -408,6 +636,24 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const assignResponseTeam = (incidentId: string, teamMembers: string[]) => {
+    if (apiMode === 'live') {
+      void commandApi
+        .dispatchIncidentTeam(incidentId, {
+          teamMembers,
+          actorName: currentUser?.name,
+          actorRole: currentUser?.role,
+        })
+        .then(res => {
+          setIncidents(prev => prev.map(inc => (inc.id === incidentId ? res.incident : inc)));
+          setAuditLogs(prev => [res.auditLog, ...prev]);
+        })
+        .catch(() => assignResponseTeamLocal(incidentId, teamMembers));
+      return;
+    }
+    assignResponseTeamLocal(incidentId, teamMembers);
+  };
+
+  const assignResponseTeamLocal = (incidentId: string, teamMembers: string[]) => {
     setIncidents(prev =>
       prev.map(inc => {
         if (inc.id === incidentId) {
@@ -422,8 +668,8 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 time: 'Just now',
                 action: `Response team deployed: ${teamMembers.join(', ')}`,
                 actor: currentUser?.name || 'Command Supervisor',
-              }
-            ]
+              },
+            ],
           };
         }
         return inc;
@@ -433,6 +679,27 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const resolveIncident = (incidentId: string, notes?: string) => {
+    if (apiMode === 'live') {
+      void commandApi
+        .resolveIncident(incidentId, {
+          notes,
+          actorName: currentUser?.name,
+          actorRole: currentUser?.role,
+        })
+        .then(res => {
+          setIncidents(prev => prev.map(inc => (inc.id === incidentId ? res.incident : inc)));
+          setEmergencyAlerts(prev =>
+            prev.map(a => (a.incidentId === incidentId ? { ...a, status: 'Resolved' } : a))
+          );
+          setAuditLogs(prev => [res.auditLog, ...prev]);
+        })
+        .catch(() => resolveIncidentLocal(incidentId, notes));
+      return;
+    }
+    resolveIncidentLocal(incidentId, notes);
+  };
+
+  const resolveIncidentLocal = (incidentId: string, notes?: string) => {
     setIncidents(prev =>
       prev.map(inc => {
         if (inc.id === incidentId) {
@@ -444,17 +711,18 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
               {
                 id: `TL-${Date.now()}`,
                 time: 'Just now',
-                action: notes ? `Incident marked Resolved: ${notes}` : 'Incident marked Resolved after on-ground clearance',
+                action: notes
+                  ? `Incident marked Resolved: ${notes}`
+                  : 'Incident marked Resolved after on-ground clearance',
                 actor: currentUser?.name || 'District Magistrate',
-              }
-            ]
+              },
+            ],
           };
         }
         return inc;
       })
     );
 
-    // Resolve associated alerts
     setEmergencyAlerts(prev =>
       prev.map(a => (a.incidentId === incidentId ? { ...a, status: 'Resolved' } : a))
     );
@@ -463,6 +731,27 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const sendEmergencyBroadcast = (text: string, recipientGroup: ChatMessage['recipientGroup']) => {
+    if (apiMode === 'live') {
+      void commandApi
+        .sendBroadcast({
+          senderId: currentUser?.id || 'USR-001',
+          senderName: currentUser?.name || 'DM Banka',
+          senderRole: currentUser?.role || 'District Administrator',
+          recipientGroup,
+          text,
+          isUrgent: true,
+        })
+        .then(res => {
+          setMessages(prev => [res.message, ...prev]);
+          setAuditLogs(prev => [res.auditLog, ...prev]);
+        })
+        .catch(() => sendEmergencyBroadcastLocal(text, recipientGroup));
+      return;
+    }
+    sendEmergencyBroadcastLocal(text, recipientGroup);
+  };
+
+  const sendEmergencyBroadcastLocal = (text: string, recipientGroup: ChatMessage['recipientGroup']) => {
     const newMsg: ChatMessage = {
       id: `MSG-${Date.now().toString().slice(-4)}`,
       senderId: currentUser?.id || 'USR-001',
@@ -474,7 +763,11 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
       isUrgent: true,
     };
     setMessages(prev => [newMsg, ...prev]);
-    addAuditLog(`Emergency broadcast transmitted to ${recipientGroup}: "${text.slice(0, 40)}..."`, 'Communication', 'SUCCESS');
+    addAuditLog(
+      `Emergency broadcast transmitted to ${recipientGroup}: "${text.slice(0, 40)}..."`,
+      'Communication',
+      'SUCCESS'
+    );
   };
 
   const unackAlertsCount = emergencyAlerts.filter(a => a.status === 'Unacknowledged').length;
@@ -482,11 +775,14 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
   return (
     <CommandContext.Provider
       value={{
+        users,
         currentUser,
         isAuthenticated,
         login,
         logout,
         switchRole,
+        apiMode,
+        refreshFromBackend,
         activeTab,
         setActiveTab,
         personnel,
