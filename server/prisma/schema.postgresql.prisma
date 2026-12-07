@@ -1,0 +1,262 @@
+// PostgreSQL / Supabase Prisma Schema for Banka Command Center
+// Matches the snake_case schema deployed on Supabase project `coirmiaqizpxbngjqbqd`.
+// To use with Supabase / PostgreSQL:
+//   npx prisma generate --schema=prisma/schema.postgresql.prisma
+// (or replace schema.prisma with this file and set DATABASE_URL in server/.env)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id
+  name         String
+  email        String   @unique
+  employeeId   String   @unique @map("employee_id")
+  phone        String   @default("+91 94318 00000")
+  role         String
+  designation  String
+  department   String
+  badgeNumber  String   @map("badge_number")
+  avatar       String
+  passwordHash String   @default("") @map("password_hash")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  otpSessions OtpSession[]
+
+  @@map("users")
+}
+
+model OtpSession {
+  id          String   @id
+  userId      String   @map("user_id")
+  employeeId  String   @map("employee_id")
+  phone       String
+  otpCodeHash String   @map("otp_code_hash")
+  expiresAt   DateTime @map("expires_at")
+  used        Boolean  @default(false)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId], map: "otp_sessions_user_id_idx")
+  @@index([employeeId, used], map: "otp_sessions_employee_id_used_idx")
+  @@map("otp_sessions")
+}
+
+model Personnel {
+  id                       String   @id
+  name                     String
+  employeeId               String   @unique @map("employee_id")
+  designation              String
+  department               String
+  phone                    String
+  avatar                   String
+  dutyStatus               String   @map("duty_status")
+  locationStatus           String   @map("location_status")
+  assignedZoneId           String   @map("assigned_zone_id")
+  assignedZoneName         String   @map("assigned_zone_name")
+  assignedDutyId           String   @map("assigned_duty_id")
+  assignedDutyTitle        String   @map("assigned_duty_title")
+  lat                      Float
+  lng                      Float
+  address                  String
+  distanceFromAssignedZone Int      @default(0) @map("distance_from_assigned_zone")
+  batteryLevel             Int      @default(100) @map("battery_level")
+  networkStatus            String   @default("4G") @map("network_status")
+  lastUpdate               String   @default("Just now") @map("last_update")
+  assignedEvent            String   @map("assigned_event")
+  currentIncidentId        String?  @map("current_incident_id")
+  bodyCamActive            Boolean  @default(false) @map("body_cam_active")
+  speedKmH                 Float    @default(0) @map("speed_km_h")
+  headingDeg               Int      @default(0) @map("heading_deg")
+  createdAt                DateTime @default(now()) @map("created_at")
+  updatedAt                DateTime @updatedAt @map("updated_at")
+
+  gpsLogs GpsLog[]
+
+  @@index([assignedZoneId], map: "personnel_zone_id_idx")
+  @@index([dutyStatus], map: "personnel_duty_status_idx")
+  @@map("personnel")
+}
+
+model GeofenceZone {
+  id                     String   @id
+  name                   String
+  type                   String   @default("polygon")
+  coordinatesJson        String   @map("coordinates_json")
+  centerLat              Float    @map("center_lat")
+  centerLng              Float    @map("center_lng")
+  radiusMeters           Int?     @map("radius_meters")
+  color                  String
+  status                 String   @default("Active")
+  assignedPersonnelCount Int      @default(0) @map("assigned_personnel_count")
+  toleranceBufferMeters  Int      @default(100) @map("tolerance_buffer_meters")
+  activeEvent            String   @map("active_event")
+  riskLevel              String   @default("Normal") @map("risk_level")
+  description            String
+  createdAt              DateTime @default(now()) @map("created_at")
+  updatedAt              DateTime @updatedAt @map("updated_at")
+
+  @@map("geofence_zones")
+}
+
+model DutyAssignment {
+  id              String   @id
+  title           String
+  eventName       String   @map("event_name")
+  personnelId     String   @map("personnel_id")
+  personnelName   String   @map("personnel_name")
+  designation     String
+  zoneId          String   @map("zone_id")
+  zoneName        String   @map("zone_name")
+  startTime       String   @map("start_time")
+  endTime         String   @map("end_time")
+  date            String
+  status          String   @default("Active")
+  instructions    String
+  checkpointsJson String   @map("checkpoints_json")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@index([personnelId], map: "duty_assignments_personnel_id_idx")
+  @@map("duty_assignments")
+}
+
+model Incident {
+  id                  String   @id
+  title               String
+  category            String
+  severity            String
+  status              String   @default("Reported")
+  lat                 Float
+  lng                 Float
+  address             String
+  zoneId              String?  @map("zone_id")
+  zoneName            String?  @map("zone_name")
+  reportedBy          String   @map("reported_by")
+  reportedTime        String   @map("reported_time")
+  assignedOfficerId   String?  @map("assigned_officer_id")
+  assignedOfficerName String?  @map("assigned_officer_name")
+  responseTeamJson    String   @map("response_team_json")
+  description         String
+  timelineJson        String   @map("timeline_json")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  @@index([status], map: "incidents_status_idx")
+  @@map("incidents")
+}
+
+model EmergencyAlert {
+  id               String   @id
+  title            String
+  type             String
+  severity         String
+  location         String
+  lat              Float
+  lng              Float
+  time             String
+  reportingOfficer String   @map("reporting_officer")
+  personnelId      String?  @map("personnel_id")
+  incidentId       String?  @map("incident_id")
+  status           String   @default("Unacknowledged")
+  details          String
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  @@index([status], map: "emergency_alerts_status_idx")
+  @@map("emergency_alerts")
+}
+
+model VideoFeed {
+  id          String   @id
+  name        String
+  location    String
+  status      String
+  type        String
+  officerId   String?  @map("officer_id")
+  incidentId  String?  @map("incident_id")
+  bitrate     String
+  resolution  String
+  fps         Int      @default(30)
+  battery     Int?
+  lat         Float
+  lng         Float
+  streamColor String   @map("stream_color")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("video_feeds")
+}
+
+model SystemEvent {
+  id                     String   @id
+  name                   String
+  date                   String
+  location               String
+  expectedCrowd          String   @map("expected_crowd")
+  deployedPersonnelCount Int      @default(0) @map("deployed_personnel_count")
+  activeIncidentsCount   Int      @default(0) @map("active_incidents_count")
+  status                 String   @default("Planning")
+  dutyZonesJson          String   @map("duty_zones_json")
+  securityLevel          String   @default("Heightened") @map("security_level")
+  createdAt              DateTime @default(now()) @map("created_at")
+  updatedAt              DateTime @updatedAt @map("updated_at")
+
+  @@map("events")
+}
+
+model AuditLog {
+  id        String   @id
+  timestamp String
+  user      String
+  role      String
+  action    String
+  module    String
+  ipDevice  String   @map("ip_device")
+  status    String   @default("SUCCESS")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt], map: "audit_logs_created_at_idx")
+  @@map("audit_logs")
+}
+
+model ChatMessage {
+  id             String   @id
+  senderId       String   @map("sender_id")
+  senderName     String   @map("sender_name")
+  senderRole     String   @map("sender_role")
+  recipientGroup String   @map("recipient_group")
+  text           String
+  timestamp      String
+  isUrgent       Boolean  @default(false) @map("is_urgent")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt], map: "messages_created_at_idx")
+  @@map("messages")
+}
+
+model GpsLog {
+  id            Int      @id @default(autoincrement())
+  personnelId   String   @map("personnel_id")
+  lat           Float
+  lng           Float
+  speedKmH      Float    @default(0) @map("speed_km_h")
+  headingDeg    Int      @default(0) @map("heading_deg")
+  batteryLevel  Int      @default(100) @map("battery_level")
+  networkStatus String   @default("4G") @map("network_status")
+  recordedAt    DateTime @default(now()) @map("recorded_at")
+
+  personnel Personnel @relation(fields: [personnelId], references: [id], onDelete: Cascade)
+
+  @@index([personnelId, recordedAt], map: "gps_logs_personnel_id_recorded_at_idx")
+  @@map("gps_logs")
+}

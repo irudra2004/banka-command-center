@@ -28,23 +28,18 @@ Node.js + Express + TypeScript + Prisma REST API replacing the static `mockData.
 
 ## Switching to PostgreSQL / Supabase / NIC MeghRaj
 
-1. Open `prisma/schema.prisma` and change:
-   ```prisma
-   datasource db {
-     provider = "postgresql"
-     url      = env("DATABASE_URL")
-   }
-   ```
-2. Update `server/.env`:
+A dedicated PostgreSQL schema (`prisma/schema.postgresql.prisma`) is already created and matches the live Supabase PostgreSQL database (`coirmiaqizpxbngjqbqd`, region `ap-south-1`):
+
+1. Copy your Supabase PostgreSQL connection string (from Supabase Dashboard → **Connect** → URI / Session Pooler) into `server/.env`:
    ```env
-   DATABASE_URL="postgresql://USER:PASSWORD@HOST:5432/banka_command?schema=public"
+   DATABASE_URL="postgresql://postgres.[PROJECT-REF]:[YOUR-DB-PASSWORD]@aws-0-ap-south-1.pooler.supabase.com:5432/postgres"
    ```
-3. Push schema & seed:
+2. Generate the Prisma client against the PostgreSQL schema and start the server:
    ```bash
-   npx prisma db push
-   npm run db:seed
+   npx prisma generate --schema=prisma/schema.postgresql.prisma
+   npm run dev
    ```
-4. Deploy the `server/` folder to Railway, Render, DigitalOcean, or NIC Cloud, and set `VITE_API_URL=https://your-backend-domain/api` in the frontend build environment.
+3. Deploy the `server/` folder to Railway, Render, DigitalOcean, or NIC Cloud, and set `VITE_API_URL=https://your-backend-domain/api` in the frontend build environment.
 
 ## Key API Endpoints
 
