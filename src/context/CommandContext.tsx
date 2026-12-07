@@ -61,9 +61,10 @@ interface CommandContextType {
   connectedClients: number;
 
   login: (userId: string) => void;
-  loginWithCredentials: (employeeId: string, password: string) => Promise<void>;
-  requestOtp: (employeeId: string, phone?: string) => Promise<RequestOtpResponse>;
+  loginWithCredentials: (loginId: string, password: string) => Promise<void>;
+  requestOtp: (loginId: string, phone?: string) => Promise<RequestOtpResponse>;
   verifyOtp: (otpSessionId: string, otpCode: string, fallbackEmployeeId?: string) => Promise<void>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<string>;
   logout: () => void;
   switchRole: (roleUser: User) => void;
 
@@ -416,36 +417,58 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
     []
   );
 
-  const loginWithCredentials = async (employeeId: string, password: string) => {
-    const normalizedId = employeeId.trim().toUpperCase();
+  const findUserByLoginId = (identifier: string): User | undefined => {
+    const raw = identifier.trim();
+    if (!raw) return undefined;
+    const upper = raw.toUpperCase();
+    const lower = raw.toLowerCase();
+    return users.find(
+      usr =>
+        usr.employeeId.toUpperCase() === upper ||
+        usr.email.toLowerCase() === lower ||
+        usr.id.toUpperCase() === upper
+    );
+  };
+
+  const getDemoPasswordsMap = (): Record<string, string> => {
+    try {
+      const saved = localStorage.getItem('banka_demo_passwords');
+      return saved ? (JSON.parse(saved) as Record<string, string>) : {};
+    } catch {
+      return {};
+    }
+  };
+
+  const loginWithCredentials = async (loginId: string, password: string) => {
     if (apiMode === 'live') {
-      const res = await commandApi.login({ employeeId: normalizedId, password });
+      const res = await commandApi.login({ loginId: loginId.trim(), password });
       setAuthToken(res.token);
       applyAuthenticatedUser(res.user, res.permissions, 'jwt');
       await refreshFromBackend();
       return;
     }
 
-    const u = users.find(usr => usr.employeeId.toUpperCase() === normalizedId);
+    const u = findUserByLoginId(loginId);
     if (!u) {
-      throw new Error('No active officer found with that Employee ID.');
+      throw new Error('No active officer found with that Login ID.');
     }
-    if (!password || (password !== 'Banka@2026' && password !== '••••••••••••')) {
-      throw new Error('Invalid passphrase. Default evaluator passphrase is Banka@2026.');
+    const demoPasswords = getDemoPasswordsMap();
+    const expectedPassword = demoPasswords[u.id] || 'Banka@2026';
+    if (!password || password !== expectedPassword) {
+      throw new Error('Invalid password. Check your Login ID and passphrase.');
     }
     applyAuthenticatedUser(u, undefined, 'demo');
     addAuditLog(`Demo login: ${u.name} (${u.role})`, 'Authentication', 'SUCCESS');
   };
 
-  const requestOtp = async (employeeId: string, phone?: string): Promise<RequestOtpResponse> => {
-    const normalizedId = employeeId.trim().toUpperCase();
+  const requestOtp = async (loginId: string, phone?: string): Promise<RequestOtpResponse> => {
     if (apiMode === 'live') {
-      return commandApi.requestOtp({ employeeId: normalizedId, phone });
+      return commandApi.requestOtp({ loginId: loginId.trim(), phone });
     }
 
-    const u = users.find(usr => usr.employeeId.toUpperCase() === normalizedId);
+    const u = findUserByLoginId(loginId);
     if (!u) {
-      throw new Error('No active officer found with that Employee ID.');
+      throw new Error('No active officer found with that Login ID.');
     }
     const code = String(Math.floor(100000 + Math.random() * 900000));
     const otpSessionId = `DEMO-OTP-${Date.now()}`;
@@ -476,10 +499,38 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     const u =
       users.find(usr => usr.employeeId === entry.employeeId) ||
-      users.find(usr => usr.employeeId === fallbackEmployeeId) ||
+      (fallbackEmployeeId ? findUserByLoginId(fallbackEmployeeId) : undefined) ||
       users[0];
     applyAuthenticatedUser(u, undefined, 'demo');
     addAuditLog(`OTP-verified demo login: ${u.name} (${u.role})`, 'Authentication', 'SUCCESS');
+  };
+
+  const changePassword = async (currentPassword: string, newPassword: string): Promise<string> => {
+    if (!currentUser) {
+      throw new Error('You must be signed in to change your password.');
+    }
+
+    if (apiMode === 'live' && getAuthToken()) {
+      const res = await commandApi.changePassword({ currentPassword, newPassword });
+      setAuditLogs(prev => upsertById(prev, res.auditLog, true));
+      return res.message;
+    }
+
+    const demoPasswords = getDemoPasswordsMap();
+    const expectedPassword = demoPasswords[currentUser.id] || 'Banka@2026';
+    if (currentPassword !== expectedPassword) {
+      throw new Error('Current password is incorrect.');
+    }
+    try {
+      localStorage.setItem(
+        'banka_demo_passwords',
+        JSON.stringify({ ...demoPasswords, [currentUser.id]: newPassword })
+      );
+    } catch {
+      // Ignore storage failures
+    }
+    addAuditLog(`Password updated for ${currentUser.employeeId}`, 'Authentication', 'SUCCESS');
+    return 'Password updated successfully.';
   };
 
   const login = (userId: string) => {
@@ -1124,6 +1175,7 @@ export const CommandProvider: React.FC<{ children: React.ReactNode }> = ({ child
         loginWithCredentials,
         requestOtp,
         verifyOtp,
+        changePassword,
         logout,
         switchRole,
         apiMode,

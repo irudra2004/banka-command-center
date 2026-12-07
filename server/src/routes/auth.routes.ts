@@ -15,6 +15,21 @@ function maskPhone(phone: string): string {
   return `${digits.slice(0, 4)}****${digits.slice(-4)}`;
 }
 
+async function findActiveUserByLoginId(identifier: string) {
+  const raw = identifier.trim();
+  if (!raw) return null;
+  const user = await prisma.user.findFirst({
+    where: {
+      OR: [
+        { employeeId: raw.toUpperCase() },
+        { email: raw.toLowerCase() },
+        { id: raw.toUpperCase() },
+      ],
+    },
+  });
+  return user && user.isActive ? user : null;
+}
+
 router.get('/users', async (_req, res, next) => {
   try {
     const users = await prisma.user.findMany({
@@ -30,17 +45,20 @@ router.get('/users', async (_req, res, next) => {
 // Step 1 of OTP Login: Request 6-digit OTP
 router.post('/request-otp', async (req, res, next) => {
   try {
-    const { employeeId, phone } = req.body as { employeeId?: string; phone?: string };
-    if (!employeeId) {
-      return res.status(400).json({ error: 'Employee ID is required.' });
+    const { employeeId, loginId, phone } = req.body as {
+      employeeId?: string;
+      loginId?: string;
+      phone?: string;
+    };
+    const identifier = loginId || employeeId;
+    if (!identifier) {
+      return res.status(400).json({ error: 'Login ID (Employee ID or Email) is required.' });
     }
 
-    const user = await prisma.user.findUnique({
-      where: { employeeId: employeeId.trim().toUpperCase() },
-    });
+    const user = await findActiveUserByLoginId(identifier);
 
-    if (!user || !user.isActive) {
-      return res.status(404).json({ error: 'No active officer found with that Employee ID.' });
+    if (!user) {
+      return res.status(404).json({ error: 'No active officer found with that Login ID.' });
     }
 
     if (phone) {
@@ -168,23 +186,23 @@ router.post('/verify-otp', async (req, res, next) => {
 // Password / Passphrase Login
 router.post('/login', async (req, res, next) => {
   try {
-    const { userId, employeeId, password } = req.body as {
+    const { userId, employeeId, loginId, password } = req.body as {
       userId?: string;
       employeeId?: string;
+      loginId?: string;
       password?: string;
     };
 
     let user = null;
     if (userId) {
-      user = await prisma.user.findUnique({ where: { id: userId } });
-    } else if (employeeId) {
-      user = await prisma.user.findUnique({
-        where: { employeeId: employeeId.trim().toUpperCase() },
-      });
+      const found = await prisma.user.findUnique({ where: { id: userId } });
+      user = found && found.isActive ? found : null;
+    } else if (loginId || employeeId) {
+      user = await findActiveUserByLoginId(loginId || employeeId || '');
     }
 
-    if (!user || !user.isActive) {
-      return res.status(401).json({ error: 'Invalid Employee ID or inactive account.' });
+    if (!user) {
+      return res.status(401).json({ error: 'Invalid Login ID or inactive account.' });
     }
 
     if (!password) {
@@ -286,6 +304,67 @@ router.post('/switch-role', authenticate, async (req, res, next) => {
       token,
       user: mapUser(targetUser),
       permissions: ROLE_PERMISSIONS[role] || [],
+      auditLog: mapAuditLog(log),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/change-password', authenticate, async (req, res, next) => {
+  try {
+    const { currentPassword, newPassword } = req.body as {
+      currentPassword?: string;
+      newPassword?: string;
+    };
+
+    if (!currentPassword || !newPassword) {
+      return res.status(400).json({ error: 'Current password and new password are required.' });
+    }
+
+    if (newPassword.trim().length < 6) {
+      return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+    }
+
+    const user = await prisma.user.findUnique({ where: { id: req.user!.userId } });
+    if (!user || !user.isActive) {
+      return res.status(404).json({ error: 'User account not found.' });
+    }
+
+    const matches = user.passwordHash
+      ? await bcrypt.compare(currentPassword, user.passwordHash)
+      : false;
+
+    if (!matches) {
+      await recordAuditLog({
+        user: user.name,
+        role: user.role,
+        action: `Failed password change attempt (wrong current password) for ${user.employeeId}`,
+        module: 'Authentication',
+        ipDevice: req.ip || '10.24.1.10',
+        status: 'WARNING',
+      });
+      return res.status(401).json({ error: 'Current password is incorrect.' });
+    }
+
+    const newHash = await bcrypt.hash(newPassword, 10);
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { passwordHash: newHash },
+    });
+
+    const log = await recordAuditLog({
+      user: user.name,
+      role: user.role,
+      action: `Password changed successfully for ${user.employeeId}`,
+      module: 'Authentication',
+      ipDevice: req.ip || '10.24.1.10 (Banka NIC Intranet)',
+      status: 'SUCCESS',
+    });
+
+    res.json({
+      ok: true,
+      message: 'Password updated successfully.',
       auditLog: mapAuditLog(log),
     });
   } catch (err) {

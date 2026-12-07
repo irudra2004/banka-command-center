@@ -13,7 +13,7 @@ import {
   Server
 } from 'lucide-react';
 import { useCommand } from '../../context/CommandContext';
-import { INITIAL_USERS } from '../../data/mockData';
+import { ChangePasswordModal } from '../modals/ChangePasswordModal';
 import { Badge } from '../common/Badge';
 
 export const SettingsView: React.FC = () => {
@@ -26,6 +26,7 @@ export const SettingsView: React.FC = () => {
   const [sessionTimeoutMins, setSessionTimeoutMins] = useState(30);
   const [enforceMfa, setEnforceMfa] = useState(true);
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
 
   const rbacMatrix = [
     { role: 'District Administrator', permissions: ['Full System Override', 'VVIP Incident Escalation', 'Emergency Broadcast SMS', 'Duty Approvals', 'System Security Audit'] },
@@ -237,15 +238,29 @@ export const SettingsView: React.FC = () => {
             </div>
           </div>
 
-          <button
-            type="submit"
-            className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-lg shadow-sm flex items-center gap-1.5"
-          >
-            <Save className="w-4 h-4" />
-            <span>Update Security Protocols</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="submit"
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-lg shadow-sm flex items-center gap-1.5"
+            >
+              <Save className="w-4 h-4" />
+              <span>Update Security Protocols</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowChangePasswordModal(true)}
+              className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white font-semibold rounded-lg shadow-sm flex items-center gap-1.5"
+            >
+              <KeyRound className="w-4 h-4" />
+              <span>Change Account Password</span>
+            </button>
+          </div>
         </form>
       )}
+      <ChangePasswordModal
+        isOpen={showChangePasswordModal}
+        onClose={() => setShowChangePasswordModal(false)}
+      />
     </div>
   );
 };

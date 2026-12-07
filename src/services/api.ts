@@ -131,7 +131,7 @@ export const commandApi = {
   getAuthUsers: () =>
     apiRequest<User[]>('/auth/users', { timeoutMs: 3000, skipAuth: true }),
 
-  requestOtp: (payload: { employeeId: string; phone?: string }) =>
+  requestOtp: (payload: { employeeId?: string; loginId?: string; phone?: string }) =>
     apiRequest<RequestOtpResponse>('/auth/request-otp', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -145,11 +145,17 @@ export const commandApi = {
       skipAuth: true,
     }),
 
-  login: (payload: { userId?: string; employeeId?: string; password: string }) =>
+  login: (payload: { userId?: string; employeeId?: string; loginId?: string; password: string }) =>
     apiRequest<AuthSessionResponse>('/auth/login', {
       method: 'POST',
       body: JSON.stringify(payload),
       skipAuth: true,
+    }),
+
+  changePassword: (payload: { currentPassword: string; newPassword: string }) =>
+    apiRequest<{ ok: boolean; message: string; auditLog: AuditLog }>('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 
   me: () => apiRequest<{ user: User; permissions: Permission[] }>('/auth/me'),

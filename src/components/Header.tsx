@@ -11,9 +11,11 @@ import {
   Shield,
   Clock,
   Radio,
-  Menu
+  Menu,
+  KeyRound
 } from 'lucide-react';
 import { GovernmentEmblem } from './common/GovernmentEmblem';
+import { ChangePasswordModal } from './modals/ChangePasswordModal';
 import { useCommand } from '../context/CommandContext';
 
 interface HeaderProps {
@@ -44,8 +46,10 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, onOpenNotificat
 
   const [showRoleDropdown, setShowRoleDropdown] = useState(false);
   const [showDemoMenu, setShowDemoMenu] = useState(false);
+  const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
 
   return (
+    <>
     <header className="bg-[#0b2038] text-white border-b border-[#1b3b64] sticky top-0 z-30 select-none shadow-md">
       {/* Top micro bar for Govt trust branding & quick simulation status */}
       <div className="bg-[#071627] px-3 sm:px-6 py-1 border-b border-[#142d4d] text-[11px] flex items-center justify-between text-slate-300">
@@ -284,6 +288,17 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, onOpenNotificat
 
                 <button
                   onClick={() => {
+                    setShowChangePasswordModal(true);
+                    setShowRoleDropdown(false);
+                  }}
+                  className="w-full text-left px-3 py-2 text-amber-300 hover:bg-slate-800 flex items-center gap-2"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>Change Login Password</span>
+                </button>
+
+                <button
+                  onClick={() => {
                     logout();
                     setShowRoleDropdown(false);
                   }}
@@ -298,5 +313,10 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, onOpenNotificat
         </div>
       </div>
     </header>
+    <ChangePasswordModal
+      isOpen={showChangePasswordModal}
+      onClose={() => setShowChangePasswordModal(false)}
+    />
+    </>
   );
 };
